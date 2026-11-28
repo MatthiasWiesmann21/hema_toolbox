@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/hema_ui", "crates/toolbox", "crates/script_center"]
+
+[workspace.dependencies]
+anyhow = "1.0.104"
+dirs = "7.0.0"
+eframe = { version = "0.36", features = ["glow"] }
+egui-phosphor = "0.14"
+rfd = "0.17.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+argon2 = "0.5.3"
+password-hash = { version = "0.5.0", features = ["getrandom"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+# Password hashing is deliberately expensive; unoptimized it takes seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

@@ -1,0 +1,17 @@
+[package]
+name = "hema_toolbox"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow.workspace = true
+dirs.workspace = true
+eframe.workspace = true
+egui-phosphor.workspace = true
+hema_ui = { path = "../hema_ui" }
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

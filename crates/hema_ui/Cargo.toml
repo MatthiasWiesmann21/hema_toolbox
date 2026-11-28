@@ -1,0 +1,18 @@
+[package]
+name = "hema_ui"
+version = "0.1.0"
+edition = "2024"
+description = "Shared UI, settings, auth and process helpers for hema apps"
+
+[dependencies]
+anyhow.workspace = true
+argon2.workspace = true
+dirs.workspace = true
+eframe.workspace = true
+egui-phosphor.workspace = true
+password-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
