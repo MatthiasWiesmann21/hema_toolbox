@@ -12,7 +12,9 @@ No background service, no polling, no network access.
 2. **hema Tools verwenden** – customer tools, currently **hema pdfTool**.
 3. **Ich bin hema Supporter** – admin password, then the protected pro tools
    (Script Center, WLAN Analyzer, M365 Toolkit, Netzwerk & System,
-   Log-Sammler – prepared, not implemented yet).
+   Log-Sammler). Each card shows detection, version and origin, starts the
+   tool and installs / updates / uninstalls it from the bundled offline
+   installers.
 
 ## Admin password
 
@@ -65,6 +67,15 @@ process launching). New tools are new crates that build on it:
 
 - `crates/toolbox` — the launcher (the installer above)
 - `crates/script_center` — the Script Center for hema supporters
+- `crates/wifi_analyzer` — WLAN connection, signal history, scan, channel chart, quick tests, advice
+- `crates/log_collector` — one-click support package (event logs, network, system, programs, drivers, disks) as ZIP
+- `crates/m365_toolkit` — Office/Teams/Outlook inventory, connectivity, diagnostics, repairs
+- `crates/network_system` — adapters, system state, DHCP/DNS/Winsock/IP actions
+
+Every supporter tool is a standalone exe with its own admin login and its own
+per-user installer (`crates/<tool>/installer.iss`, output in `installer\`).
+`stage_bundle.cmd` bundles all tool installers into the toolbox installer, so
+supporters can install or update tools offline from the toolbox.
 
 The hash example moved with the workspace: `build.cmd run -p hema_ui --example hash_password`.
 

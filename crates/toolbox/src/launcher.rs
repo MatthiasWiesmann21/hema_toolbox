@@ -63,6 +63,50 @@ pub const SCRIPT_CENTER: ToolSpec = ToolSpec {
     requires_admin: true,
 };
 
+pub const WIFI_ANALYZER: ToolSpec = ToolSpec {
+    id: "hema_wifi_analyzer",
+    name: "hema WLAN Analyzer",
+    exe_name: "hema_wifi_analyzer.exe",
+    companions: &[],
+    bundle_dir: "wifi_analyzer",
+    install_dir: Some("Hema WLAN Analyzer"),
+    requires_admin: true,
+};
+
+pub const M365_TOOLKIT: ToolSpec = ToolSpec {
+    id: "hema_m365_toolkit",
+    name: "hema M365 Toolkit",
+    exe_name: "hema_m365_toolkit.exe",
+    companions: &[],
+    bundle_dir: "m365_toolkit",
+    install_dir: Some("Hema M365 Toolkit"),
+    requires_admin: true,
+};
+
+pub const NETWORK_SYSTEM: ToolSpec = ToolSpec {
+    id: "hema_network_system",
+    name: "hema Netzwerk & System",
+    exe_name: "hema_network_system.exe",
+    companions: &[],
+    bundle_dir: "network_system",
+    install_dir: Some("Hema Netzwerk und System"),
+    requires_admin: true,
+};
+
+pub const LOG_COLLECTOR: ToolSpec = ToolSpec {
+    id: "hema_log_collector",
+    name: "hema Log-Sammler",
+    exe_name: "hema_log_collector.exe",
+    companions: &[],
+    bundle_dir: "log_collector",
+    install_dir: Some("Hema Log-Sammler"),
+    requires_admin: true,
+};
+
+/// Supporter tools shown in the admin area. All are crates of this
+/// workspace, so dev builds sit next to the toolbox exe.
+pub const SUPPORTER_TOOLS: &[&ToolSpec] = &[&SCRIPT_CENTER, &WIFI_ANALYZER, &M365_TOOLKIT, &NETWORK_SYSTEM, &LOG_COLLECTOR];
+
 /// Where a candidate exe was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -130,23 +174,18 @@ pub fn candidates(spec: &ToolSpec, roots: &SearchRoots) -> Vec<(Origin, PathBuf)
         }
     }
     if roots.dev_dir.is_some() {
-        match spec.id {
+        if SUPPORTER_TOOLS.iter().any(|s| s.id == spec.id) {
             // Monorepo dev builds land in the same workspace target dir as
             // the toolbox exe itself.
-            "hema_script_center" => {
-                if let Some(d) = &roots.launcher_dir {
-                    out.push((Origin::DevBuild, d.join(spec.exe_name)));
-                }
+            if let Some(d) = &roots.launcher_dir {
+                out.push((Origin::DevBuild, d.join(spec.exe_name)));
             }
-            _ => {
-                if let Some(d) = &roots.dev_dir {
-                    let p = match spec.install_dir {
-                        Some(_) => d.join(spec.bundle_dir).join("target").join("release"),
-                        None => d.join("hema_toolbox").join("vendor").join(spec.bundle_dir),
-                    };
-                    out.push((Origin::DevBuild, p.join(spec.exe_name)));
-                }
-            }
+        } else if let Some(d) = &roots.dev_dir {
+            let p = match spec.install_dir {
+                Some(_) => d.join(spec.bundle_dir).join("target").join("release"),
+                None => d.join("hema_toolbox").join("vendor").join(spec.bundle_dir),
+            };
+            out.push((Origin::DevBuild, p.join(spec.exe_name)));
         }
     }
     out
@@ -179,6 +218,8 @@ pub struct Detection {
     /// Exe to launch (if ready) or the most relevant broken candidate.
     pub exe: Option<PathBuf>,
     pub origin: Option<Origin>,
+    /// Version resource of the found exe, e.g. `0.1.0.0`.
+    pub version: Option<String>,
     /// Every path that was checked, for the diagnostics window.
     pub checked: Vec<(Origin, PathBuf, Check)>,
 }
@@ -217,10 +258,13 @@ pub fn detect(spec: &ToolSpec, custom: Option<&Path>, roots: &SearchRoots) -> De
         (Status::NotFound, None)
     };
 
+    let exe = found.map(|(_, p, _)| p.clone());
+    let version = exe.as_deref().filter(|p| p.is_file()).and_then(crate::version::file_version);
     Detection {
         status,
-        exe: found.map(|(_, p, _)| p.clone()),
+        exe,
         origin: found.map(|(o, _, _)| *o),
+        version,
         checked,
     }
 }

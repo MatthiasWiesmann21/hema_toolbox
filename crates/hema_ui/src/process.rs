@@ -57,23 +57,71 @@ pub fn open_folder(dir: &Path) -> Result<()> {
 pub fn decode_console(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
-        Err(_) => bytes.iter().map(|&b| cp850_char(b)).collect(),
+        Err(_) => decode_cp850(bytes),
     }
 }
 
-/// cp850 upper half (0x80..=0xFF). ASCII bytes pass through unchanged.
-fn cp850_char(b: u8) -> char {
-    const UPPER: [char; 128] = [
-        'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
-        'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', 'ø', '£', 'Ø', '×', 'ƒ',
-        'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '®', '¬', '½', '¼', '¡', '«', '»',
-        '░', '▒', '▓', '│', '┤', 'Á', 'Â', 'À', '©', '╣', '║', '╗', '╝', '¢', '¥', '┐',
-        '└', '┴', '┬', '├', '─', '┼', 'ã', 'Ã', '╚', '╔', '╩', '╦', '╠', '═', '╬', '¤',
-        'ð', 'Ð', 'Ê', 'Ë', 'È', 'ı', 'Í', 'Î', 'Ï', '┘', '┌', '█', '▄', '¦', 'Ì', '▀',
-        'Ó', 'ß', 'Ô', 'Ò', 'õ', 'Õ', 'µ', 'þ', 'Þ', 'Ú', 'Û', 'Ù', 'ý', 'Ý', '¯', '´',
-        '≡', '±', '‗', '¾', '¶', '§', '÷', '¸', '°', '¨', '·', '¹', '³', '²', '■', '\u{a0}',
+/// Windows ANSI (cp1252) — what e.g. `wevtutil` and PowerShell 5.1 use
+/// for files without BOM. 0x80..0x9F differ from Latin-1.
+pub fn decode_cp1252(bytes: &[u8]) -> String {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
+        '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
     ];
-    if b < 0x80 { b as char } else { UPPER[(b - 0x80) as usize] }
+    bytes
+        .iter()
+        .map(|&b| match b {
+            0x80..=0x9F => HIGH[(b - 0x80) as usize],
+            _ => b as char,
+        })
+        .collect()
+}
+
+/// UTF-8 when valid, otherwise Windows ANSI (cp1252).
+pub fn decode_ansi(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => decode_cp1252(bytes),
+    }
+}
+
+/// cp850 upper half (0x80..=0xFF).
+const CP850_UPPER: [char; 128] = [
+    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
+    'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', 'ø', '£', 'Ø', '×', 'ƒ',
+    'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '®', '¬', '½', '¼', '¡', '«', '»',
+    '░', '▒', '▓', '│', '┤', 'Á', 'Â', 'À', '©', '╣', '║', '╗', '╝', '¢', '¥', '┐',
+    '└', '┴', '┬', '├', '─', '┼', 'ã', 'Ã', '╚', '╔', '╩', '╦', '╠', '═', '╬', '¤',
+    'ð', 'Ð', 'Ê', 'Ë', 'È', 'ı', 'Í', 'Î', 'Ï', '┘', '┌', '█', '▄', '¦', 'Ì', '▀',
+    'Ó', 'ß', 'Ô', 'Ò', 'õ', 'Õ', 'µ', 'þ', 'Þ', 'Ú', 'Û', 'Ù', 'ý', 'Ý', '¯', '´',
+    '≡', '±', '‗', '¾', '¶', '§', '÷', '¸', '°', '¨', '·', '¹', '³', '²', '■', '\u{a0}',
+];
+
+/// ASCII bytes pass through unchanged.
+fn cp850_char(b: u8) -> char {
+    if b < 0x80 { b as char } else { CP850_UPPER[(b - 0x80) as usize] }
+}
+
+/// Decodes cp850 bytes unconditionally (batch files saved by Notepad/cmd).
+pub fn decode_cp850(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| cp850_char(b)).collect()
+}
+
+/// Encodes text as cp850; `Err(c)` names the first unrepresentable char.
+pub fn encode_cp850(text: &str) -> Result<Vec<u8>, char> {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii() {
+                Ok(c as u8)
+            } else {
+                CP850_UPPER
+                    .iter()
+                    .position(|&u| u == c)
+                    .map(|i| 0x80 + i as u8)
+                    .ok_or(c)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -87,6 +135,20 @@ mod tests {
         assert_eq!(decode_console(b"erh\x94hte Rechte"), "erhöhte Rechte");
         assert_eq!(decode_console(b"Aufl\x81sungscache"), "Auflüsungscache");
         assert_eq!(decode_console(b"ASCII only"), "ASCII only");
+    }
+
+    #[test]
+    fn ansi_decoding() {
+        assert_eq!(decode_ansi(b"NT-AUTORIT\xc4T"), "NT-AUTORITÄT");
+        assert_eq!(decode_ansi("schon UTF-8: ä".as_bytes()), "schon UTF-8: ä");
+        assert_eq!(decode_cp1252(b"\x80"), "€");
+    }
+
+    #[test]
+    fn cp850_roundtrip() {
+        let text = "Grüsse ÄÖÜ äöü ß é";
+        assert_eq!(decode_cp850(&encode_cp850(text).unwrap()), text);
+        assert_eq!(encode_cp850("€"), Err('€'));
     }
 
     #[test]

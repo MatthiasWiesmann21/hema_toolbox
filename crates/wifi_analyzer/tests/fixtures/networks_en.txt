@@ -1,0 +1,51 @@
+
+Interface name : Wi-Fi
+There are 3 networks currently visible.
+
+SSID 1 : Praxis Meier
+    Network type            : Infrastructure
+    Authentication          : WPA2-Personal
+    Encryption              : CCMP
+    BSSID 1                 : 44:4e:6d:aa:bb:01
+         Signal             : 34%
+         Radio type         : 802.11n
+         Band               : 2.4 GHz
+         Channel            : 6
+         Bss Load:
+             Connected Stations:        12
+             Channel Utilization:        180 (70 %)
+             Medium Available Capacity:  31 (992 us/s)
+         Basic rates (Mbps) : 1 2 5.5 11
+         Other rates (Mbps) : 6 9 12 18 24 36 48 54
+    BSSID 2                 : 44:4e:6d:aa:bb:02
+         Signal             : 71%
+         Radio type         : 802.11ax
+         Band               : 5 GHz
+         Channel            : 44
+         Basic rates (Mbps) : 6 12 24
+         Other rates (Mbps) : 9 18 36 48 54
+
+SSID 2 : Nachbar-WLAN
+    Network type            : Infrastructure
+    Authentication          : WPA2-Personal
+    Encryption              : CCMP
+    BSSID 1                 : 10:20:30:40:50:60
+         Signal             : 58%
+         Radio type         : 802.11n
+         Band               : 2.4 GHz
+         Channel            : 6
+         Basic rates (Mbps) : 1 2 5.5 11
+         Other rates (Mbps) : 6 9 12 18 24 36 48 54
+
+SSID 3 : 
+    Network type            : Infrastructure
+    Authentication          : Open
+    Encryption              : None
+    BSSID 1                 : aa:bb:cc:dd:ee:ff
+         Signal             : 40%
+         Radio type         : 802.11g
+         Band               : 2.4 GHz
+         Channel            : 5
+         Basic rates (Mbps) : 1 2 5.5 11
+         Other rates (Mbps) : 6 9 12 18 24 36 48 54
+

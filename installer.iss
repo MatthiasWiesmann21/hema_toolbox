@@ -45,6 +45,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "staging\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "staging\tools\*";       DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "staging\installers\*";  DestDir: "{app}\installers"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}";                       Filename: "{app}\{#AppExeName}"

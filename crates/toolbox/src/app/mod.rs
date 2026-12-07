@@ -15,7 +15,7 @@ mod windows;
 use crate::i18n::{self, fmt, Tr};
 use hema_ui::lang::picker;
 use hema_ui::theme;
-use crate::launcher::{self, Detection, Origin, SearchRoots, ToolSpec, PCVISIT, TOOLS};
+use crate::launcher::{self, Detection, Origin, SearchRoots, ToolSpec, PCVISIT, SUPPORTER_TOOLS, TOOLS};
 use crate::settings::{self, Settings};
 use eframe::egui::{self, Margin, RichText};
 use egui_phosphor::regular as icon;
@@ -30,6 +30,13 @@ enum Screen {
     Admin,
 }
 
+/// A running install/uninstall of a supporter tool.
+pub(super) struct ManageJob {
+    pub tool_id: &'static str,
+    pub uninstalling: bool,
+    pub job: hema_ui::jobs::Job<Result<(), String>>,
+}
+
 pub struct ToolboxApp {
     settings: Settings,
     roots: SearchRoots,
@@ -37,7 +44,14 @@ pub struct ToolboxApp {
     /// One entry per `TOOLS` element, same order.
     detections: Vec<Detection>,
     pcvisit: Detection,
-    script_center: Detection,
+    /// One entry per `SUPPORTER_TOOLS` element, same order.
+    supporter: Vec<Detection>,
+    /// Newest bundled installer per tool id (offline reinstallation).
+    bundles: Vec<crate::manage::Bundle>,
+    /// Running install/uninstall — buttons are disabled while `Some`.
+    manage_job: Option<ManageJob>,
+    /// Tool awaiting the uninstall confirmation modal.
+    uninstall_pending: Option<&'static crate::launcher::ToolSpec>,
     /// Last status message; `None` shows the localized "ready" hint.
     status: Option<String>,
     about_open: bool,
@@ -53,14 +67,16 @@ impl ToolboxApp {
         theme::apply_theme(ctx, settings.theme);
         let roots = SearchRoots::system();
         let pcvisit = launcher::detect(&PCVISIT, None, &roots);
-        let script_center = launcher::detect(&launcher::SCRIPT_CENTER, None, &roots);
         let mut app = Self {
             settings,
             roots,
             screen: Screen::Home,
             detections: Vec::new(),
+            supporter: Vec::new(),
+            bundles: Vec::new(),
+            manage_job: None,
+            uninstall_pending: None,
             pcvisit,
-            script_center,
             status: None,
             about_open: false,
             diag_open: false,
@@ -102,7 +118,70 @@ impl ToolboxApp {
         }
         self.detections = fresh;
         self.pcvisit = launcher::detect(&PCVISIT, None, &self.roots);
-        self.script_center = launcher::detect(&launcher::SCRIPT_CENTER, None, &self.roots);
+        self.supporter = SUPPORTER_TOOLS
+            .iter()
+            .map(|spec| launcher::detect(spec, None, &self.roots))
+            .collect();
+        self.bundles = self
+            .roots
+            .launcher_dir
+            .as_deref()
+            .map(|d| crate::manage::scan_bundles(&crate::manage::bundle_dirs(d)))
+            .unwrap_or_default();
+    }
+
+    /// Polls a running install/uninstall. On completion the detection is
+    /// refreshed — that is the success check, not the exit code alone.
+    fn poll_manage_job(&mut self, ctx: &egui::Context) {
+        let Some(manage) = &self.manage_job else { return };
+        let Some(result) = manage.job.poll(ctx) else { return };
+        let t = self.tr();
+        let name = SUPPORTER_TOOLS
+            .iter()
+            .find(|s| s.id == manage.tool_id)
+            .map(|s| s.name)
+            .unwrap_or(manage.tool_id);
+        let uninstalling = manage.uninstalling;
+        self.manage_job = None;
+        self.status = Some(match (uninstalling, result) {
+            (false, Ok(())) => fmt(t.msg_install_done, &[("name", &name)]),
+            (false, Err(e)) => fmt(t.msg_install_failed, &[("name", &name), ("err", &e)]),
+            (true, Ok(())) => fmt(t.msg_uninstall_done, &[("name", &name)]),
+            (true, Err(e)) => fmt(t.msg_uninstall_failed, &[("name", &name), ("err", &e)]),
+        });
+        settings::log(&format!("manage job finished: {:?}", self.status));
+        self.detect_all();
+    }
+
+    /// Starts the silent install or update of a tool from its bundled
+    /// installer. No confirmation — the button itself is explicit enough
+    /// and the action is reversible.
+    pub(super) fn start_install(&mut self, spec: &'static ToolSpec) {
+        let Some(bundle) = self
+            .roots
+            .launcher_dir
+            .as_deref()
+            .and_then(|d| crate::manage::bundle_for(spec, &crate::manage::bundle_dirs(d)))
+        else {
+            return;
+        };
+        settings::log(&format!("installing {} from {}", spec.id, bundle.installer.display()));
+        let installer = bundle.installer.clone();
+        self.manage_job = Some(ManageJob {
+            tool_id: spec.id,
+            uninstalling: false,
+            job: hema_ui::jobs::Job::spawn(move || crate::manage::install(&installer).map_err(|e| format!("{e:#}"))),
+        });
+    }
+
+    /// Starts the silent uninstall of a tool (after the confirm modal).
+    pub(super) fn start_uninstall(&mut self, spec: &'static ToolSpec, exe: std::path::PathBuf) {
+        settings::log(&format!("uninstalling {} via {}", spec.id, exe.display()));
+        self.manage_job = Some(ManageJob {
+            tool_id: spec.id,
+            uninstalling: true,
+            job: hema_ui::jobs::Job::spawn(move || crate::manage::uninstall(&exe).map_err(|e| format!("{e:#}"))),
+        });
     }
 
     fn launch(&mut self, spec: &ToolSpec, exe: &std::path::Path) -> bool {
@@ -295,6 +374,7 @@ impl eframe::App for ToolboxApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.redetect_on_focus(&ctx);
+        self.poll_manage_job(&ctx);
         self.shortcuts(&ctx);
         self.header(ui);
         self.status_bar(ui);

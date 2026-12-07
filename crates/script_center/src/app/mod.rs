@@ -1,17 +1,24 @@
 //! Script Center UI: admin login, then a two-pane browser (list + detail
-//! with live output console). Event driven; the only repaints happen while
-//! a run is in progress.
+//! with script editor, output console and run history). Event driven; the
+//! only repaints happen while a run or syntax check is in progress.
 
+mod editor;
+mod history_view;
+
+use crate::history::{self, RunRecord};
 use crate::i18n::{self, fmt, Tr};
-use crate::scripts::{self, Origin, RunEvent, ScriptEntry};
+use crate::library::{self, Library};
+use crate::scripts::{self, Origin, RunEvent, ScriptArg, ScriptEntry, ScriptKind, SyntaxResult};
 use crate::settings::{self, Settings};
 use crate::tasks::{self, BuiltinTask};
-use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use egui_phosphor::regular as icon;
 use hema_ui::auth::{self, Gate, Login};
 use hema_ui::lang::picker;
 use hema_ui::theme;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 const OUTPUT_CAP: usize = 512 * 1024;
@@ -20,6 +27,13 @@ const OUTPUT_CAP: usize = 512 * 1024;
 enum Selection {
     Task(&'static str),
     Script(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Script,
+    Output,
+    History,
 }
 
 enum ActiveRun {
@@ -34,6 +48,36 @@ struct RunState {
     finished: Option<Option<i32>>,
     elapsed_ms: u128,
     active: Option<ActiveRun>,
+    /// Written to the history when the run ends; `None` for replays.
+    record: Option<RunRecord>,
+    /// Replaces the exit-code footer (e.g. "syntax errors, not started").
+    note: Option<(Color32, String)>,
+}
+
+/// Everything needed to start a run once the syntax check passed.
+struct PreparedRun {
+    title: String,
+    /// `path` points at the file that runs (temp copy for unsaved edits).
+    entry: ScriptEntry,
+    args: Vec<ScriptArg>,
+    elevated: bool,
+    record: RunRecord,
+}
+
+#[derive(Default)]
+struct SyntaxState {
+    rx: Option<Receiver<SyntaxResult>>,
+    /// Result of the last check, shown under the editor.
+    result: Option<SyntaxResult>,
+    /// A run waiting for the check.
+    then_run: Option<PreparedRun>,
+}
+
+/// What to do once unsaved changes are dealt with.
+enum After {
+    Select(Option<Selection>),
+    Logout,
+    Close,
 }
 
 #[derive(Default)]
@@ -57,12 +101,23 @@ impl LoginState {
 pub struct ScriptCenterApp {
     settings: Settings,
     login: LoginState,
+    library: Option<Library>,
     scripts: Vec<ScriptEntry>,
     search: String,
     category: Option<String>,
     selection: Option<Selection>,
+    tab: Tab,
+    editor: Option<editor::Editor>,
+    editor_error: Option<String>,
+    params: BTreeMap<String, String>,
+    syntax: SyntaxState,
+    save_dialog: Option<editor::SaveDialog>,
+    new_dialog: Option<editor::NewDialog>,
+    history: Vec<RunRecord>,
     elevated: bool,
     run: Option<RunState>,
+    /// Set once the user decided about unsaved changes on window close.
+    allow_close: bool,
 }
 
 impl ScriptCenterApp {
@@ -72,12 +127,22 @@ impl ScriptCenterApp {
         Self {
             settings,
             login: LoginState::default(),
+            library: Library::system(),
             scripts: Vec::new(),
             search: String::new(),
             category: None,
             selection: None,
+            tab: Tab::Output,
+            editor: None,
+            editor_error: None,
+            params: BTreeMap::new(),
+            syntax: SyntaxState::default(),
+            save_dialog: None,
+            new_dialog: None,
+            history: Vec::new(),
             elevated: false,
             run: None,
+            allow_close: false,
         }
     }
 
@@ -86,8 +151,12 @@ impl ScriptCenterApp {
     }
 
     fn rescan(&mut self) {
-        self.scripts = scripts::scan_all();
+        self.scripts = self.library.as_ref().map(Library::scan).unwrap_or_default();
         settings::log(&format!("scanned: {} scripts", self.scripts.len()));
+    }
+
+    fn reload_history(&mut self) {
+        self.history = self.library.as_ref().map(|l| history::list(&l.history_dir())).unwrap_or_default();
     }
 
     fn categories(&self) -> Vec<String> {
@@ -129,79 +198,298 @@ impl ScriptCenterApp {
         title.to_lowercase().contains(&q) || desc.to_lowercase().contains(&q)
     }
 
+    fn dirty(&self) -> bool {
+        self.editor.as_ref().is_some_and(editor::Editor::dirty)
+    }
+
+    // --------------------------------------------------------- navigation
+
+    /// Runs `after` now, or first asks about unsaved changes.
+    fn request(&mut self, after: After) {
+        if self.dirty() {
+            let title = self.live_entry().map(|e| e.title).unwrap_or_default();
+            self.save_dialog = Some(editor::SaveDialog::new(Some(after), &title, self.tr()));
+        } else {
+            self.proceed(after, None);
+        }
+    }
+
+    fn proceed(&mut self, after: After, ctx: Option<&egui::Context>) {
+        match after {
+            After::Select(sel) => self.apply_select(sel),
+            After::Logout => {
+                settings::log("logout");
+                self.login.reset();
+                self.scripts.clear();
+                self.apply_select(None);
+                self.run = None;
+            }
+            After::Close => {
+                self.allow_close = true;
+                if let Some(ctx) = ctx {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    fn select(&mut self, sel: Option<Selection>) {
+        if sel != self.selection {
+            self.request(After::Select(sel));
+        }
+    }
+
+    /// Switches the detail view; loads the script into the editor.
+    fn apply_select(&mut self, sel: Option<Selection>) {
+        self.selection = sel;
+        self.editor = None;
+        self.editor_error = None;
+        self.params.clear();
+        self.syntax.result = None;
+        let entry = self.selected_script().cloned();
+        if let (Some(entry), Some(lib)) = (&entry, &self.library) {
+            match lib.load(entry) {
+                Ok((text, encoding)) => self.editor = Some(editor::Editor::new(text, encoding)),
+                Err(e) => self.editor_error = Some(fmt(self.tr().load_error, &[("err", &format!("{e:#}"))])),
+            }
+        }
+        if let Some(entry) = &entry {
+            for p in &entry.params {
+                self.params.insert(p.name.clone(), p.default.clone());
+            }
+        }
+        // Scripts open on the script tab; tasks show their output.
+        if entry.is_some() {
+            self.tab = Tab::Script;
+        } else if self.tab == Tab::Script {
+            self.tab = Tab::Output;
+        }
+        if self.tab == Tab::History {
+            self.reload_history();
+        }
+    }
+
+    /// After saving/restoring: rescan and point everything at `path`.
+    fn reselect(&mut self, path: PathBuf) {
+        let params = std::mem::take(&mut self.params);
+        self.rescan();
+        let tab = self.tab;
+        self.apply_select(Some(Selection::Script(path)));
+        self.tab = tab;
+        // Keep the values the supporter already typed in.
+        for (k, v) in params {
+            if let Some(slot) = self.params.get_mut(&k) {
+                *slot = v;
+            }
+        }
+    }
+
+    fn selected_script(&self) -> Option<&ScriptEntry> {
+        match &self.selection {
+            Some(Selection::Script(path)) => self.scripts.iter().find(|s| &s.path == path),
+            _ => None,
+        }
+    }
+
+    /// The selected script with metadata parsed from the editor buffer, so
+    /// parameters and the admin flag always match what will actually run.
+    fn live_entry(&self) -> Option<ScriptEntry> {
+        let entry = self.selected_script()?;
+        let Some(ed) = &self.editor else { return Some(entry.clone()) };
+        let mut live = scripts::parse_text(&entry.path, entry.origin, &ed.text)?;
+        live.overridden = entry.overridden;
+        Some(live)
+    }
+
+    // ---------------------------------------------------------- execution
+
     fn start_selected(&mut self) {
         let Some(sel) = self.selection.clone() else { return };
-        let dir = std::env::temp_dir().join("hema_scriptCenter");
-        let elevated = self.elevated;
+        let t = self.tr();
+        self.tab = Tab::Output;
         match sel {
-            Selection::Script(path) => {
-                let Some(entry) = self.scripts.iter().find(|s| s.path == path).cloned() else {
-                    return;
-                };
+            Selection::Script(_) => {
+                let (Some(entry), Some(lib)) = (self.live_entry(), self.library.clone()) else { return };
                 let title = entry.title.clone();
-                let args: Vec<String> = Vec::new();
-                let active = if elevated || entry.needs_admin {
-                    match scripts::run_elevated(&entry, &args, &dir) {
-                        Ok(er) => Some(ActiveRun::Elevated {
-                            file: er.output_file,
-                            offset: 0,
-                        }),
-                        Err(e) => {
-                            self.run = Some(failed_run(title, format!("{e:#}")));
-                            return;
-                        }
+                let args: Vec<ScriptArg> = entry
+                    .params
+                    .iter()
+                    .map(|p| ScriptArg {
+                        name: p.name.clone(),
+                        value: self.params.get(&p.name).cloned().unwrap_or_else(|| p.default.clone()),
+                    })
+                    .collect();
+                if let Err(c) = scripts::validate_args(&args) {
+                    let label = args
+                        .iter()
+                        .zip(&entry.params)
+                        .find(|(a, _)| a.value.contains(c))
+                        .map(|(_, p)| p.label.clone())
+                        .unwrap_or_default();
+                    let mut run = failed_run(title, fmt(t.param_invalid, &[("c", &c), ("name", &label)]));
+                    run.note = Some((theme::ERROR, t.spawn_error.to_string()));
+                    self.run = Some(run);
+                    return;
+                }
+                let edited = self.dirty();
+                let (file, bytes) = match self.file_to_run(&lib, &entry) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.run = Some(failed_run(title, format!("{e:#}")));
+                        return;
                     }
-                } else {
-                    Some(ActiveRun::Streamed(scripts::run_streamed(&entry, &args)))
                 };
-                settings::log(&format!("run started: {}", entry.path.display()));
-                self.run = Some(RunState {
-                    title,
-                    output: String::new(),
-                    started: Instant::now(),
-                    finished: None,
-                    elapsed_ms: 0,
-                    active,
-                });
+                let record = RunRecord {
+                    id: now_id(),
+                    item: Library::item_key(&entry),
+                    title: title.clone(),
+                    elevated: self.elevated || entry.needs_admin,
+                    edited,
+                    content_hash: Some(library::content_hash(&bytes)),
+                    args: args.clone(),
+                    ..Default::default()
+                };
+                let kind = entry.kind;
+                let prepared = PreparedRun {
+                    title: title.clone(),
+                    elevated: record.elevated,
+                    entry: ScriptEntry { path: file.clone(), ..entry },
+                    args,
+                    record,
+                };
+                if kind == ScriptKind::PowerShell {
+                    // Check first; `poll_syntax` starts the run if it passes.
+                    self.syntax.rx = Some(scripts::syntax_check(&file, kind));
+                    self.syntax.then_run = Some(prepared);
+                    self.run = Some(RunState {
+                        title,
+                        output: String::new(),
+                        started: Instant::now(),
+                        finished: None,
+                        elapsed_ms: 0,
+                        active: None,
+                        record: None,
+                        note: Some((theme::ACCENT, t.syntax_checking.to_string())),
+                    });
+                } else {
+                    self.launch(prepared);
+                }
             }
             Selection::Task(id) => {
                 let Some(task) = tasks::task(id) else { return };
-                let (title, _) = task_text(self.tr(), id);
-                let title = title.to_string();
-                let active = if elevated || task.needs_admin {
+                let dir = std::env::temp_dir().join("hema_scriptCenter");
+                let title = task_text(t, id).0.to_string();
+                let elevated = self.elevated || task.needs_admin;
+                let active = if elevated {
                     match tasks::run_elevated(task, &dir) {
-                        Ok(er) => Some(ActiveRun::Elevated {
-                            file: er.output_file,
-                            offset: 0,
-                        }),
+                        Ok(er) => ActiveRun::Elevated { file: er.output_file, offset: 0 },
                         Err(e) => {
                             self.run = Some(failed_run(title, format!("{e:#}")));
                             return;
                         }
                     }
                 } else {
-                    Some(ActiveRun::Streamed(scripts::RunHandle::from_receiver(
-                        tasks::run_streamed(task),
-                    )))
+                    ActiveRun::Streamed(scripts::RunHandle::from_receiver(tasks::run_streamed(task)))
                 };
                 settings::log(&format!("task started: {id}"));
-                self.run = Some(RunState {
-                    title,
-                    output: String::new(),
-                    started: Instant::now(),
-                    finished: None,
-                    elapsed_ms: 0,
-                    active,
-                });
+                let record = RunRecord {
+                    id: now_id(),
+                    item: format!("task:{id}"),
+                    title: title.clone(),
+                    elevated,
+                    ..Default::default()
+                };
+                self.run = Some(running(title, active, record));
+            }
+        }
+    }
+
+    /// The saved file, or a temp copy of the editor buffer when it has
+    /// unsaved changes. Also returns the bytes for the content hash.
+    fn file_to_run(&self, lib: &Library, entry: &ScriptEntry) -> anyhow::Result<(PathBuf, Vec<u8>)> {
+        match &self.editor {
+            Some(ed) if ed.dirty() => {
+                let path = lib.write_temp(entry, &ed.text, ed.encoding)?;
+                let bytes = std::fs::read(&path)?;
+                Ok((path, bytes))
+            }
+            _ => Ok((entry.path.clone(), std::fs::read(&entry.path)?)),
+        }
+    }
+
+    fn launch(&mut self, p: PreparedRun) {
+        let dir = std::env::temp_dir().join("hema_scriptCenter");
+        let active = if p.elevated {
+            match scripts::run_elevated(&p.entry, &p.args, &dir) {
+                Ok(er) => ActiveRun::Elevated { file: er.output_file, offset: 0 },
+                Err(e) => {
+                    self.run = Some(failed_run(p.title, format!("{e:#}")));
+                    return;
+                }
+            }
+        } else {
+            ActiveRun::Streamed(scripts::run_streamed(&p.entry, &p.args))
+        };
+        settings::log(&format!("run started: {}", p.entry.path.display()));
+        self.run = Some(running(p.title, active, p.record));
+    }
+
+    /// Manual "check syntax" from the editor toolbar.
+    fn check_syntax(&mut self) {
+        let (Some(entry), Some(lib)) = (self.live_entry(), self.library.clone()) else { return };
+        match self.file_to_run(&lib, &entry) {
+            Ok((file, _)) => {
+                self.syntax.rx = Some(scripts::syntax_check(&file, entry.kind));
+                self.syntax.result = None;
+            }
+            Err(e) => self.syntax.result = Some(Err(format!("{e:#}"))),
+        }
+    }
+
+    fn poll_syntax(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.syntax.rx else { return };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("syntax check stopped".into()),
+        };
+        self.syntax.rx = None;
+        self.syntax.result = Some(result.clone());
+        let Some(prepared) = self.syntax.then_run.take() else { return };
+        let t = self.tr();
+        match result {
+            Ok(issues) if !issues.is_empty() => {
+                let mut out = String::new();
+                for i in &issues {
+                    let line = fmt(t.syntax_issue, &[("line", &i.line), ("col", &i.column), ("msg", &i.message)]);
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+                let mut run = failed_run(prepared.title, out);
+                run.note = Some((theme::ERROR, t.syntax_blocked.to_string()));
+                self.run = Some(run);
+                // Jump to the problem.
+                self.tab = Tab::Script;
+            }
+            Ok(_) => self.launch(prepared),
+            Err(e) => {
+                // The check itself failed (no PowerShell?) — the run will
+                // report the real problem; don't block on the helper.
+                settings::log(&format!("syntax check failed: {e}"));
+                self.launch(prepared);
             }
         }
     }
 
     fn poll_run(&mut self, ctx: &egui::Context) {
-        if self.run.as_ref().is_none_or(|r| r.finished.is_some()) {
+        if self.run.as_ref().is_none_or(|r| r.finished.is_some() || r.active.is_none()) {
             return;
         }
         let lang = self.settings.language;
+        let history_dir = self.library.as_ref().map(Library::history_dir);
         let Some(run) = self.run.as_mut() else { return };
         let mut done: Option<Option<i32>> = None;
         let mut lines: Vec<(bool, String)> = Vec::new();
@@ -254,11 +542,13 @@ impl ScriptCenterApp {
         }
         match done {
             Some(code) => {
-                run.finished = Some(code);
                 if let Some(ActiveRun::Streamed(handle)) = run.active.as_mut() {
                     handle.cancel();
                 }
-                run.active = None;
+                finish(run, code, history_dir.as_deref());
+                if self.tab == Tab::History {
+                    self.reload_history();
+                }
             }
             None => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
         }
@@ -271,6 +561,7 @@ impl ScriptCenterApp {
         let frame = egui::Frame::new()
             .fill(theme::bar_fill(ui.visuals()))
             .inner_margin(Margin::symmetric(14, 10));
+        let mut logout = false;
         egui::Panel::top("header").frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::TERMINAL_WINDOW).size(26.0).color(theme::ACCENT));
@@ -284,12 +575,7 @@ impl ScriptCenterApp {
                             .on_hover_text(t.logout)
                             .clicked()
                     {
-                        settings::log("logout");
-                        self.login.reset();
-                        self.scripts.clear();
-                        self.selection = None;
-                        self.run = None;
-                        return;
+                        logout = true;
                     }
                     if let Some(mode) = picker::theme_button(
                         ui,
@@ -318,6 +604,9 @@ impl ScriptCenterApp {
                 });
             });
         });
+        if logout {
+            self.request(After::Logout);
+        }
     }
 
     // -------------------------------------------------------------- login
@@ -402,6 +691,9 @@ impl ScriptCenterApp {
         let frame = egui::Frame::new()
             .fill(theme::bar_fill(ui.visuals()))
             .inner_margin(Margin::symmetric(10, 8));
+        let mut clicked: Option<Selection> = None;
+        let mut new_script = false;
+        let mut import = false;
         egui::Panel::left("browser")
             .resizable(true)
             .default_size(300.0)
@@ -412,6 +704,24 @@ impl ScriptCenterApp {
                     .hint_text(format!("{}  {}", icon::MAGNIFYING_GLASS, t.search_tip))
                     .desired_width(f32::INFINITY);
                 ui.add(search);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    new_script = ui
+                        .button(theme::label(icon::PLUS, t.new_script, false))
+                        .on_hover_text(t.new_script_tip)
+                        .clicked();
+                    import = ui
+                        .button(theme::label(icon::FILE_ARROW_DOWN, t.import_script, false))
+                        .on_hover_text(t.import_tip)
+                        .clicked();
+                    if ui.add(theme::icon_button(icon::FOLDER_OPEN)).on_hover_text(t.folder_tip).clicked()
+                        && let Some(lib) = &self.library
+                    {
+                        let dir = lib.user_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = hema_ui::process::open_folder(&dir);
+                    }
+                });
                 ui.add_space(4.0);
 
                 let cats = self.categories();
@@ -449,7 +759,7 @@ impl ScriptCenterApp {
                             let sel = Selection::Task(task.id);
                             let active = self.selection.as_ref() == Some(&sel);
                             if item_row(ui, title, t.badge_hema, task.needs_admin, t.badge_admin, active) {
-                                self.selection = Some(sel);
+                                clicked = Some(sel);
                             }
                         }
                         ui.add_space(8.0);
@@ -462,35 +772,63 @@ impl ScriptCenterApp {
                         for s in shown {
                             let sel = Selection::Script(s.path.clone());
                             let active = self.selection.as_ref() == Some(&sel);
-                            let badge = match s.origin {
-                                Origin::Bundled => t.badge_hema,
-                                Origin::User => t.badge_own,
+                            let badge = origin_badge(t, s);
+                            let title = if active && self.dirty() {
+                                format!("{} •", s.title)
+                            } else {
+                                s.title.clone()
                             };
-                            if item_row(ui, &s.title, badge, s.needs_admin, t.badge_admin, active) {
-                                self.selection = Some(sel);
+                            if item_row(ui, &title, &badge, s.needs_admin, t.badge_admin, active) {
+                                clicked = Some(sel);
                             }
                         }
-                    } else {
+                    }
+                    if !self.scripts.iter().any(|s| s.origin == Origin::User) && self.search.is_empty() {
                         ui.add_space(14.0);
                         ui.vertical_centered(|ui| {
                             ui.label(RichText::new(t.empty_title).weak());
-                            ui.add_space(6.0);
-                            let dir = settings::scripts_dir()
-                                .map(|d| d.display().to_string())
+                            let dir = self
+                                .library
+                                .as_ref()
+                                .map(|l| l.user_dir().display().to_string())
                                 .unwrap_or_default();
                             ui.label(
                                 RichText::new(fmt(t.empty_hint, &[("dir", &dir)])).small().weak(),
                             );
-                            ui.add_space(8.0);
-                            if ui.button(t.open_scripts_folder).clicked()
-                                && let Some(dir) = settings::scripts_dir()
-                            {
-                                let _ = hema_ui::process::open_folder(&dir);
-                            }
                         });
                     }
                 });
             });
+        if let Some(sel) = clicked {
+            self.select(Some(sel));
+        }
+        if new_script {
+            self.new_dialog = Some(editor::NewDialog::default());
+        }
+        if import {
+            self.import_script();
+        }
+    }
+
+    fn import_script(&mut self) {
+        let Some(lib) = self.library.clone() else { return };
+        let Some(src) = rfd::FileDialog::new()
+            .add_filter("Scripts", &["ps1", "bat", "cmd"])
+            .pick_file()
+        else {
+            return;
+        };
+        match lib.import(&src) {
+            Ok(path) => {
+                settings::log(&format!("imported: {}", path.display()));
+                self.rescan();
+                self.select(Some(Selection::Script(path)));
+            }
+            Err(e) => {
+                self.run = Some(failed_run(src.display().to_string(), format!("{e:#}")));
+                self.tab = Tab::Output;
+            }
+        }
     }
 
     // ------------------------------------------------------------- detail
@@ -508,17 +846,18 @@ impl ScriptCenterApp {
                 return;
             };
 
-            match &sel {
+            let is_script = match &sel {
                 Selection::Task(id) => {
                     if let Some(task) = tasks::task(id) {
                         let (title, desc) = task_text(t, id);
-                        detail_header(ui, t, title, desc, t.badge_hema, task.needs_admin, None);
+                        detail_header(ui, t, title, desc, t.badge_hema, task.needs_admin, false, None);
                         ui.add_space(10.0);
                         start = self.run_controls(ui, task.needs_admin);
                     }
+                    false
                 }
-                Selection::Script(path) => {
-                    if let Some(entry) = self.scripts.iter().find(|s| &s.path == path).cloned() {
+                Selection::Script(_) => {
+                    if let Some(entry) = self.live_entry() {
                         let badge = match entry.origin {
                             Origin::Bundled => t.badge_hema,
                             Origin::User => t.badge_own,
@@ -530,19 +869,74 @@ impl ScriptCenterApp {
                             &entry.description,
                             badge,
                             entry.needs_admin,
+                            entry.overridden,
                             Some(&entry.path),
                         );
+                        if !entry.params.is_empty() {
+                            ui.add_space(8.0);
+                            self.param_fields(ui, &entry);
+                        }
                         ui.add_space(10.0);
                         start = self.run_controls(ui, entry.needs_admin);
                     }
+                    true
                 }
-            }
+            };
             ui.add_space(8.0);
-            self.output_console(ui);
+            self.tab_bar(ui, is_script);
+            ui.add_space(6.0);
+            match self.tab {
+                Tab::Script if is_script => self.editor_tab(ui),
+                Tab::History => self.history_tab(ui),
+                _ => self.output_console(ui),
+            }
         });
         if start {
             self.start_selected();
         }
+    }
+
+    fn tab_bar(&mut self, ui: &mut egui::Ui, is_script: bool) {
+        let t = self.tr();
+        let before = self.tab;
+        ui.horizontal(|ui| {
+            if is_script {
+                let label = if self.dirty() { format!("{} •", t.tab_script) } else { t.tab_script.to_string() };
+                ui.selectable_value(&mut self.tab, Tab::Script, theme::label(icon::CODE, &label, false));
+            }
+            ui.selectable_value(&mut self.tab, Tab::Output, theme::label(icon::TERMINAL, t.tab_output, false));
+            ui.selectable_value(
+                &mut self.tab,
+                Tab::History,
+                theme::label(icon::CLOCK_COUNTER_CLOCKWISE, t.tab_history, false),
+            );
+        });
+        if self.tab == Tab::History && before != Tab::History {
+            self.reload_history();
+        }
+    }
+
+    fn param_fields(&mut self, ui: &mut egui::Ui, entry: &ScriptEntry) {
+        let t = self.tr();
+        ui.label(RichText::new(t.params_title).small().strong());
+        egui::Grid::new("params").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            for p in &entry.params {
+                ui.label(&p.label).on_hover_text(&p.name);
+                let value = self.params.entry(p.name.clone()).or_insert_with(|| p.default.clone());
+                let invalid = value.chars().any(|c| scripts::FORBIDDEN_ARG_CHARS.contains(&c));
+                let mut edit = egui::TextEdit::singleline(value)
+                    .id(egui::Id::new(("param", &p.name)))
+                    .desired_width(260.0);
+                if !p.default.is_empty() {
+                    edit = edit.hint_text(&p.default);
+                }
+                if invalid {
+                    edit = edit.text_color(theme::ERROR);
+                }
+                ui.add(edit);
+                ui.end_row();
+            }
+        });
     }
 
     /// Returns true when the run button was clicked.
@@ -550,19 +944,8 @@ impl ScriptCenterApp {
         let t = self.tr();
         let running = self.run.as_ref().is_some_and(|r| r.finished.is_none());
         let mut start = false;
+        let mut cancel = false;
 
-        ui.horizontal(|ui| {
-            if needs_admin {
-                self.elevated = true;
-                ui.label(
-                    RichText::new(format!("{}  {}", icon::SHIELD_WARNING, t.needs_admin_note))
-                        .small()
-                        .color(theme::WARN),
-                );
-            } else {
-                ui.checkbox(&mut self.elevated, t.run_elevated);
-            }
-        });
         ui.horizontal(|ui| {
             let label = if running { t.running } else { t.run };
             let button = if running {
@@ -576,30 +959,47 @@ impl ScriptCenterApp {
             }
             if running
                 && matches!(self.run.as_ref().and_then(|r| r.active.as_ref()), Some(ActiveRun::Streamed(_)))
-                && ui
-                    .button(theme::label(icon::STOP, t.cancel, false))
-                    .clicked()
-                && let Some(run) = self.run.as_mut()
+                && ui.button(theme::label(icon::STOP, t.cancel, false)).clicked()
             {
+                cancel = true;
+            }
+            ui.add_space(8.0);
+            if needs_admin {
+                ui.label(
+                    RichText::new(format!("{}  {}", icon::SHIELD_WARNING, t.needs_admin_note))
+                        .small()
+                        .color(theme::WARN),
+                );
+            } else {
+                ui.checkbox(&mut self.elevated, t.run_elevated);
+            }
+        });
+        if self.dirty() {
+            ui.label(RichText::new(format!("{}  {}", icon::INFO, t.edited_run_note)).small().weak());
+        }
+        if cancel {
+            let history_dir = self.library.as_ref().map(Library::history_dir);
+            if let Some(run) = self.run.as_mut() {
                 if let Some(ActiveRun::Streamed(h)) = run.active.as_mut() {
                     h.cancel();
                 }
-                run.finished = Some(None);
                 run.output.push_str(&format!("\n{}\n", t.exit_cancelled));
-                run.active = None;
+                run.elapsed_ms = run.started.elapsed().as_millis();
+                finish(run, None, history_dir.as_deref());
             }
-        });
+        }
         start
     }
 
     fn output_console(&mut self, ui: &mut egui::Ui) {
+        let t = self.tr();
         if self.run.is_none() {
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| ui.label(RichText::new(t.select_hint).weak()));
             return;
         }
-        let t = self.tr();
         let mut clear = false;
         let mut save = false;
-        ui.separator();
         let title = self.run.as_ref().map(|r| r.title.clone()).unwrap_or_default();
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{} — {}", t.output_title, title)).size(13.5).strong());
@@ -626,7 +1026,7 @@ impl ScriptCenterApp {
         }
         ui.add_space(4.0);
 
-        let dark_console = egui::Color32::from_rgb(20, 20, 26);
+        let dark_console = Color32::from_rgb(20, 20, 26);
         let frame = egui::Frame::new()
             .fill(dark_console)
             .corner_radius(CornerRadius::same(8))
@@ -641,12 +1041,12 @@ impl ScriptCenterApp {
                 .show(ui, |ui| {
                     ui.set_min_height(height);
                     let Some(run) = self.run.as_ref() else { return };
-                    if run.output.is_empty() && run.finished.is_none() {
+                    if run.output.is_empty() && run.finished.is_none() && run.active.is_some() {
                         let elevated = matches!(run.active, Some(ActiveRun::Elevated { .. }));
                         ui.label(
                             RichText::new(if elevated { t.uac_hint } else { t.running })
                                 .small()
-                                .color(egui::Color32::from_rgb(150, 150, 160)),
+                                .color(Color32::from_rgb(150, 150, 160)),
                         );
                     }
                     ui.add(
@@ -654,13 +1054,16 @@ impl ScriptCenterApp {
                             RichText::new(&run.output)
                                 .size(12.0)
                                 .family(egui::FontFamily::Monospace)
-                                .color(egui::Color32::from_rgb(200, 205, 210)),
+                                .color(Color32::from_rgb(200, 205, 210)),
                         )
                         .wrap(),
                     );
                 });
         });
         let footer = self.run.as_ref().and_then(|run| {
+            if let Some(note) = &run.note {
+                return Some(note.clone());
+            }
             run.finished.map(|code| {
                 let secs = run.elapsed_ms as f64 / 1000.0;
                 match code {
@@ -692,15 +1095,27 @@ impl ScriptCenterApp {
 impl eframe::App for ScriptCenterApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Closing the window with unsaved edits asks first.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.dirty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.save_dialog.is_none() {
+                self.request(After::Close);
+            }
+        }
+        self.poll_syntax(&ctx);
         self.poll_run(&ctx);
         self.header(ui);
         if !self.login.unlocked {
             egui::CentralPanel::default().show(ui, |ui| self.login_screen(ui));
             return;
         }
-        self.keyboard(&ctx);
+        if self.save_dialog.is_none() && self.new_dialog.is_none() {
+            self.keyboard(&ctx);
+        }
         self.browser(ui);
         self.detail(ui);
+        self.save_dialog_ui(&ctx);
+        self.new_dialog_ui(&ctx);
     }
 }
 
@@ -721,9 +1136,14 @@ impl ScriptCenterApp {
         out
     }
 
-    /// Arrow keys move the selection, Enter starts the selected item —
-    /// unless the search field is focused (it owns the keys then).
+    /// Ctrl+S saves. Arrow keys move the selection, Enter starts the
+    /// selected item — unless a text field (search, editor) owns the keys.
     fn keyboard(&mut self, ctx: &egui::Context) {
+        let save = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
+        if self.editor.is_some() && ctx.input_mut(|i| i.consume_shortcut(&save)) {
+            self.open_save_dialog();
+            return;
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -742,7 +1162,7 @@ impl ScriptCenterApp {
             new_pos = Some(pos.map_or(0, |p| p.saturating_sub(1)));
         }
         if let Some(p) = new_pos {
-            self.selection = items.get(p).cloned();
+            self.select(items.get(p).cloned());
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Enter))
             && self.selection.is_some()
@@ -750,6 +1170,48 @@ impl ScriptCenterApp {
         {
             self.start_selected();
         }
+    }
+}
+
+/// Ends a run and writes it to the history (once).
+fn finish(run: &mut RunState, code: Option<i32>, history_dir: Option<&std::path::Path>) {
+    run.finished = Some(code);
+    run.active = None;
+    if let (Some(mut rec), Some(dir)) = (run.record.take(), history_dir) {
+        rec.exit_code = code;
+        rec.elapsed_ms = run.elapsed_ms as u64;
+        if let Err(e) = history::record(dir, &rec, &run.output) {
+            settings::log(&format!("history write failed: {e:#}"));
+        }
+    }
+}
+
+fn now_id() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn running(title: String, active: ActiveRun, record: RunRecord) -> RunState {
+    RunState {
+        title,
+        output: String::new(),
+        started: Instant::now(),
+        finished: None,
+        elapsed_ms: 0,
+        active: Some(active),
+        record: Some(record),
+        note: None,
+    }
+}
+
+fn origin_badge(t: &Tr, s: &ScriptEntry) -> String {
+    match (s.origin, s.overridden) {
+        (Origin::Bundled, true) => format!("{} · {}", t.badge_hema, t.badge_modified),
+        (Origin::Bundled, false) => t.badge_hema.to_string(),
+        (Origin::User, _) => t.badge_own.to_string(),
     }
 }
 
@@ -784,6 +1246,8 @@ fn failed_run(title: String, err: String) -> RunState {
         finished: Some(None),
         elapsed_ms: 0,
         active: None,
+        record: None,
+        note: None,
     }
 }
 
@@ -795,6 +1259,7 @@ fn detail_header(
     desc: &str,
     badge: &str,
     needs_admin: bool,
+    modified: bool,
     path: Option<&PathBuf>,
 ) {
     ui.horizontal(|ui| {
@@ -802,6 +1267,9 @@ fn detail_header(
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).size(20.0).strong());
                 theme::pill(ui, badge, theme::ACCENT.gamma_multiply(0.15), theme::ACCENT);
+                if modified {
+                    theme::pill(ui, t.badge_modified, theme::WARN.gamma_multiply(0.15), theme::WARN);
+                }
                 if needs_admin {
                     theme::pill(
                         ui,
@@ -841,7 +1309,7 @@ fn item_row(
     } else if resp.hovered() {
         v.widgets.hovered.bg_fill
     } else {
-        egui::Color32::TRANSPARENT
+        Color32::TRANSPARENT
     };
     let inner = rect.shrink2(Vec2::new(2.0, 1.0));
     ui.painter().rect(inner, CornerRadius::same(8), bg, Stroke::NONE, egui::StrokeKind::Inside);
@@ -865,3 +1333,4 @@ fn item_row(
     );
     resp.clicked()
 }
+

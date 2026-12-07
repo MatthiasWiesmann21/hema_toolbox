@@ -1,0 +1,27 @@
+
+There is 1 interface on the system:
+
+    Name                   : Wi-Fi
+    Description            : Intel(R) Wi-Fi 6 AX201 160MHz
+    GUID                   : 5b1c2a4e-1f2d-4c3b-9a8e-7d6c5b4a3f21
+    Physical address       : 8c:c6:81:12:34:56
+    Interface type         : Primary
+    State                  : connected
+    SSID                   : Praxis Meier
+    AP BSSID               : 44:4e:6d:aa:bb:01
+    Band                   : 2.4 GHz
+    Channel                : 6
+    Connected Akm-cipher   : [ akm = 00-0f-ac:02, cipher = 00-0f-ac:04 ]
+    Network type           : Infrastructure
+    Radio type             : 802.11n
+    Authentication         : WPA2-Personal
+    Cipher                 : CCMP
+    Connection mode        : Auto Connect
+    Receive rate (Mbps)    : 72.2
+    Transmit rate (Mbps)   : 58.5
+    Signal                 : 34%
+    RSSI                   : -79
+    Profile                : Praxis Meier
+
+    Hosted network status  : Not available
+

@@ -8,7 +8,12 @@
 //! # hema-description: Zeigt die IP-Konfiguration aller Adapter.
 //! # hema-category: Netzwerk
 //! # hema-admin: true                     (braucht Administratorrechte)
+//! # hema-param: Drucker | Name des Druckers | HP-Buero
 //! ```
+//!
+//! `hema-param` lines become input fields; PowerShell scripts receive them
+//! as named parameters (`-Drucker 'HP-Buero'`), batch files positionally
+//! (`%1`, `%2`, ... in declaration order).
 //!
 //! In batch files the same lines start with `:: hema-` or `REM hema-`.
 //!
@@ -49,6 +54,57 @@ pub struct ScriptEntry {
     pub category: String,
     /// `hema-admin: true` — running requires elevation.
     pub needs_admin: bool,
+    /// Declared `hema-param` inputs, in file order.
+    pub params: Vec<Param>,
+    /// A bundled hema script replaced by a local version (see `library`).
+    pub overridden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Param {
+    /// Identifier, also the PowerShell parameter name.
+    pub name: String,
+    pub label: String,
+    pub default: String,
+}
+
+/// One filled-in parameter for a run.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScriptArg {
+    pub name: String,
+    pub value: String,
+}
+
+/// Characters refused in parameter values. Batch arguments and the elevated
+/// wrapper pass through cmd.exe, where these are operators or expansions —
+/// refusing them is simpler and safer than escaping for every context.
+pub const FORBIDDEN_ARG_CHARS: &[char] = &['"', '%', '!', '^', '&', '|', '<', '>', '\r', '\n'];
+
+pub fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Ok, or the first forbidden character found in any value.
+pub fn validate_args(args: &[ScriptArg]) -> Result<(), char> {
+    for a in args {
+        if let Some(c) = a.value.chars().find(|c| FORBIDDEN_ARG_CHARS.contains(c)) {
+            return Err(c);
+        }
+    }
+    Ok(())
+}
+
+fn parse_param(value: &str) -> Option<Param> {
+    let mut parts = value.split('|').map(str::trim);
+    let name = parts.next()?.to_string();
+    if !is_identifier(&name) {
+        return None;
+    }
+    let label = parts.next().filter(|l| !l.is_empty()).unwrap_or(&name).to_string();
+    let default = parts.next().unwrap_or_default().to_string();
+    Some(Param { name, label, default })
 }
 
 pub fn kind_of(path: &Path) -> Option<ScriptKind> {
@@ -62,12 +118,23 @@ pub fn kind_of(path: &Path) -> Option<ScriptKind> {
 /// Parses one script file; missing metadata falls back to the file name.
 pub fn parse_script(path: &Path, origin: Origin) -> Option<ScriptEntry> {
     let kind = kind_of(path)?;
+    let content = std::fs::read(path)
+        .map(|b| crate::library::decode(&b, kind).0)
+        .unwrap_or_default();
+    parse_text(path, origin, &content)
+}
+
+/// Parses metadata from script text — also used live on the editor buffer,
+/// so parameters and the admin flag always match what will run.
+pub fn parse_text(path: &Path, origin: Origin, content: &str) -> Option<ScriptEntry> {
+    let kind = kind_of(path)?;
     let mut title = String::new();
     let mut description = String::new();
     let mut category = String::new();
     let mut needs_admin = false;
+    let mut params = Vec::new();
 
-    if let Ok(content) = std::fs::read_to_string(path) {
+    {
         for line in content.lines().take(40) {
             let line = line.trim();
             let meta = if line.starts_with('#') {
@@ -98,6 +165,7 @@ pub fn parse_script(path: &Path, origin: Origin) -> Option<ScriptEntry> {
                 "description" => description = value.to_string(),
                 "category" => category = value.to_string(),
                 "admin" => needs_admin = value.eq_ignore_ascii_case("true"),
+                "param" => params.extend(parse_param(value)),
                 _ => {}
             }
         }
@@ -116,6 +184,8 @@ pub fn parse_script(path: &Path, origin: Origin) -> Option<ScriptEntry> {
         description,
         category,
         needs_admin,
+        params,
+        overridden: false,
     })
 }
 
@@ -130,28 +200,6 @@ pub fn scan_dir(dir: &Path, origin: Origin) -> Vec<ScriptEntry> {
         .unwrap_or_default();
     out.sort_by_key(|e| e.title.to_lowercase());
     out
-}
-
-/// Bundled scripts live in `scripts\` next to the exe, user scripts in
-/// `%APPDATA%\hema_scriptCenter\scripts\`.
-pub fn script_dirs() -> Vec<(PathBuf, Origin)> {
-    let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        dirs.push((dir.join("scripts"), Origin::Bundled));
-    }
-    if let Some(dir) = hema_ui::storage::data_dir("hema_scriptCenter") {
-        dirs.push((dir.join("scripts"), Origin::User));
-    }
-    dirs
-}
-
-pub fn scan_all() -> Vec<ScriptEntry> {
-    script_dirs()
-        .iter()
-        .flat_map(|(dir, origin)| scan_dir(dir, *origin))
-        .collect()
 }
 
 // ---------------------------------------------------------------- execution
@@ -169,17 +217,23 @@ fn ps_quote(arg: &str) -> String {
 
 /// Builds the interpreter command for a script. Never a shell string:
 /// argv array straight into the interpreter.
-fn interpreter_command(entry: &ScriptEntry, args: &[String]) -> Command {
+/// ` -Name 'value'` pairs; names that are no identifiers are dropped.
+fn ps_named_args(args: &[ScriptArg]) -> String {
+    args.iter()
+        .filter(|a| is_identifier(&a.name))
+        .map(|a| format!(" -{} {}", a.name, ps_quote(&a.value)))
+        .collect()
+}
+
+fn interpreter_command(entry: &ScriptEntry, args: &[ScriptArg]) -> Command {
     match entry.kind {
         ScriptKind::PowerShell => {
             // Force UTF-8 output so German umlauts survive the pipe.
-            let mut inner = format!(
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; & {}",
-                ps_quote(&entry.path.to_string_lossy())
+            let inner = format!(
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; & {}{}",
+                ps_quote(&entry.path.to_string_lossy()),
+                ps_named_args(args)
             );
-            for a in args {
-                inner.push_str(&format!(" {}", ps_quote(a)));
-            }
             let mut cmd = Command::new("powershell.exe");
             cmd.args([
                 "-NoProfile",
@@ -193,7 +247,7 @@ fn interpreter_command(entry: &ScriptEntry, args: &[String]) -> Command {
         }
         ScriptKind::Batch => {
             let mut cmd = Command::new("cmd.exe");
-            cmd.arg("/c").arg(&entry.path).args(args);
+            cmd.arg("/c").arg(&entry.path).args(args.iter().map(|a| &a.value));
             cmd
         }
     }
@@ -249,8 +303,12 @@ pub(crate) fn stream_lines(
 }
 
 /// Starts a script non-elevated, streaming output. The GUI drains events.
-pub fn run_streamed(entry: &ScriptEntry, args: &[String]) -> RunHandle {
+pub fn run_streamed(entry: &ScriptEntry, args: &[ScriptArg]) -> RunHandle {
     let (tx, rx) = channel();
+    if let Err(c) = validate_args(args) {
+        let _ = tx.send(RunEvent::SpawnError(format!("invalid character in parameter: {c:?}")));
+        return RunHandle::from_receiver(rx);
+    }
     let (kill_tx, kill_rx) = channel::<()>();
     let start = std::time::Instant::now();
 
@@ -331,7 +389,10 @@ pub const DONE_SENTINEL: &str = "__HEMA_DONE_";
 
 /// Prepares and starts an elevated run. Returns the output file to poll;
 /// the sentinel line `__HEMA_DONE_<code>` marks completion.
-pub fn run_elevated(entry: &ScriptEntry, args: &[String], out_dir: &Path) -> Result<ElevatedRun> {
+pub fn run_elevated(entry: &ScriptEntry, args: &[ScriptArg], out_dir: &Path) -> Result<ElevatedRun> {
+    if let Err(c) = validate_args(args) {
+        anyhow::bail!("invalid character in parameter: {c:?}");
+    }
     std::fs::create_dir_all(out_dir)?;
     let output_file = out_dir.join(format!("hema_run_{}.log", std::process::id()));
     let wrapper = out_dir.join(format!("hema_run_{}.cmd", std::process::id()));
@@ -339,19 +400,16 @@ pub fn run_elevated(entry: &ScriptEntry, args: &[String], out_dir: &Path) -> Res
 
     let inner = match entry.kind {
         ScriptKind::PowerShell => {
-            let mut s = format!(
-                "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; & '{}'\"",
-                entry.path.to_string_lossy().replace('\'', "''")
-            );
-            for a in args {
-                s.push_str(&format!(" '{}'", a.replace('\'', "''")));
-            }
-            s
+            format!(
+                "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; & {}{}\"",
+                ps_quote(&entry.path.to_string_lossy()),
+                ps_named_args(args)
+            )
         }
         ScriptKind::Batch => {
             let mut s = format!("cmd.exe /c \"\\\"{}\\\"", entry.path.display());
             for a in args {
-                s.push_str(&format!(" \"{a}\""));
+                s.push_str(&format!(" \"{}\"", a.value));
             }
             s.push('"');
             s
@@ -406,6 +464,77 @@ pub fn poll_elevated(file: &Path, offset: u64) -> (String, Option<i32>, u64) {
     (visible, code, data.len() as u64)
 }
 
+// ------------------------------------------------------------ syntax check
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxIssue {
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
+}
+
+pub type SyntaxResult = Result<Vec<SyntaxIssue>, String>;
+
+/// Parses a PowerShell file with the PowerShell parser — offline, nothing
+/// is executed. Runs in a thread (powershell.exe needs ~0.5 s to start);
+/// the receiver yields the issues, empty = syntax ok. Batch files have no
+/// parser and always pass.
+pub fn syntax_check(path: &Path, kind: ScriptKind) -> Receiver<SyntaxResult> {
+    let (tx, rx) = channel();
+    if kind == ScriptKind::Batch {
+        let _ = tx.send(Ok(Vec::new()));
+        return rx;
+    }
+    let script = format!(
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $t=$null; $e=$null; \
+         [void][System.Management.Automation.Language.Parser]::ParseFile({}, [ref]$t, [ref]$e); \
+         foreach ($x in $e) {{ '{{0}}|{{1}}|{{2}}' -f $x.Extent.StartLineNumber, $x.Extent.StartColumnNumber, $x.Message }}",
+        ps_quote(&path.to_string_lossy())
+    );
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_window(&mut cmd);
+    thread::spawn(move || {
+        let result = match cmd.output() {
+            Ok(out) if out.status.success() => {
+                Ok(parse_syntax_output(&hema_ui::process::decode_console(&out.stdout)))
+            }
+            Ok(out) => Err(hema_ui::process::decode_console(&out.stderr)),
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+fn parse_syntax_output(text: &str) -> Vec<SyntaxIssue> {
+    text.lines()
+        .filter_map(|l| {
+            let mut p = l.trim().splitn(3, '|');
+            Some(SyntaxIssue {
+                line: p.next()?.parse().ok()?,
+                column: p.next()?.parse().ok()?,
+                message: p.next()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// No console window flashing up for helper processes.
+pub(crate) fn hide_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +577,52 @@ mod tests {
     }
 
     #[test]
+    fn parses_params_and_skips_invalid_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("p.ps1");
+        std::fs::write(
+            &p,
+            "# hema-param: Drucker | Name des Druckers | HP-Buero\n# hema-param: Tage\n# hema-param: bad name | x\nWrite-Output 1\n",
+        )
+        .unwrap();
+        let e = parse_script(&p, Origin::User).unwrap();
+        assert_eq!(e.params.len(), 2);
+        assert_eq!(e.params[0], Param { name: "Drucker".into(), label: "Name des Druckers".into(), default: "HP-Buero".into() });
+        assert_eq!(e.params[1].label, "Tage");
+        assert_eq!(e.params[1].default, "");
+    }
+
+    #[test]
+    fn validate_args_refuses_cmd_operators() {
+        let ok = ScriptArg { name: "a".into(), value: "Müller AG, Büro 2".into() };
+        assert!(validate_args(&[ok]).is_ok());
+        for bad in ["x & calc", "x\" y", "%PATH%", "a|b", "a\nb"] {
+            let arg = ScriptArg { name: "a".into(), value: bad.into() };
+            assert!(validate_args(&[arg]).is_err(), "{bad} must be refused");
+        }
+    }
+
+    #[test]
+    fn invalid_param_names_never_reach_the_command() {
+        let args = [ScriptArg { name: "x; calc".into(), value: "v".into() }];
+        assert_eq!(ps_named_args(&args), "");
+    }
+
+    #[test]
+    fn syntax_check_finds_errors_and_passes_good_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.ps1");
+        let bad = dir.path().join("bad.ps1");
+        std::fs::write(&good, "Write-Output 'ok'\n").unwrap();
+        std::fs::write(&bad, "Write-Output 'ok'\nif ($true {\n").unwrap();
+        let wait = |rx: Receiver<SyntaxResult>| rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        assert_eq!(wait(syntax_check(&good, ScriptKind::PowerShell)), Ok(Vec::new()));
+        let issues = wait(syntax_check(&bad, ScriptKind::PowerShell)).unwrap();
+        assert!(!issues.is_empty());
+        assert_eq!(issues[0].line, 2);
+    }
+
+    #[test]
     fn ps_quote_escapes_single_quotes() {
         assert_eq!(ps_quote("it's"), "'it''s'");
     }
@@ -464,12 +639,15 @@ mod tests {
             description: String::new(),
             category: String::new(),
             needs_admin: false,
+            params: Vec::new(),
+            overridden: false,
         };
-        let cmd = interpreter_command(&entry, &["hello; evil".to_string()]);
+        let arg = ScriptArg { name: "Name".into(), value: "hello; evil".into() };
+        let cmd = interpreter_command(&entry, &[arg]);
         let argv: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         // The argument must appear inside single quotes — PowerShell does
         // not execute operators inside single-quoted strings.
-        assert!(argv.iter().any(|a| a.contains("'hello; evil'")));
+        assert!(argv.iter().any(|a| a.contains("-Name 'hello; evil'")));
         assert_eq!(cmd.get_program(), "powershell.exe");
     }
 
@@ -480,7 +658,7 @@ mod tests {
         let p = dir.path().join("umlauts.cmd");
         std::fs::write(&p, b"@echo off\r\necho Gr\x81sse \x84hnlich\r\n").unwrap();
         let entry = parse_script(&p, Origin::User).unwrap();
-        let mut handle = run_streamed(&entry, &[]);
+        let handle = run_streamed(&entry, &[]);
         let mut out = String::new();
         let mut finished = false;
         for _ in 0..200 {

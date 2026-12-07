@@ -1,0 +1,23 @@
+ 
+Schnittstellenname : WLAN 
+Momentan sind 1 Netzwerke sichtbar.
+
+SSID 1 : hema-Test 5Ghz
+    Netzwerktyp             : Infrastruktur
+    Authentifizierung       : WPA3-Personal
+    Verschlüsselung         : CCMP
+    BSSID 1                 : 02:00:5e:48:23:a0
+         Signal             : 86%  
+         Funktyp         : 802.11ax
+         Band               : 5 GHz
+         Kanal            : 100 
+         Details:  (H2E unterstützt) 
+         BSS-Last:
+             Verbundene Stationen:         2
+             Kanalnutzung:        10 (3 %)
+             Mittlere verfügbare Kapazität:  0 (0 us/s)
+         Unterstützte QoS-MSCS: 1
+         Unterstützte QoS-Zuordnung:  0
+         Basisraten (MBit/s)   : 6 24
+         Andere Raten (MBit/s) : 9 12 18 36 48 54
+

@@ -1,0 +1,8 @@
+Netzwerkshell-Befehle benötigen eine Standortberechtigung für den Zugriff auf WLAN-Informationen. Aktivieren Sie die Standortdienste auf der Seite "Standort" in den Datenschutz- und Sicherheitseinstellungen.
+
+Hier ist der URI für die Seite "Standort" in der Einstellungen-App:
+ms-settings:privacy-location
+Um die Seite "Standorteinstellungen" zu öffnen, halten Sie die STRG-TASTE gedrückt, und klicken Sie auf den Link, oder führen Sie den folgenden Befehl aus:
+start ms-settings:privacy-location
+
+Die Funktion ist mit dem Kontextparameter "WLAN" nicht verfügbar.

@@ -1,0 +1,23 @@
+# hema Netzwerk & System inventory. Read-only. Output: one KEY=VALUE per line.
+$ErrorActionPreference = 'SilentlyContinue'
+Get-NetAdapter | ForEach-Object { 'ADAPTER=' + $_.ifIndex + '|' + $_.Name + '|' + $_.InterfaceDescription + '|' + $_.Status + '|' + $_.LinkSpeed + '|' + $_.MacAddress }
+Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { 'IPV4=' + $_.InterfaceIndex + '|' + $_.IPAddress + '|' + $_.PrefixLength }
+Get-NetIPInterface -AddressFamily IPv4 | ForEach-Object { 'DHCP=' + $_.InterfaceIndex + '|' + $_.Dhcp }
+Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object { 'DNS=' + $_.InterfaceIndex + '|' + ($_.ServerAddresses -join ',') }
+Get-NetRoute -DestinationPrefix '0.0.0.0/0' | ForEach-Object { 'GATEWAY=' + $_.InterfaceIndex + '|' + $_.NextHop }
+Get-NetConnectionProfile | ForEach-Object { 'PROFILE=' + $_.InterfaceIndex + '|' + $_.NetworkCategory + '|' + $_.Name }
+$os = Get-CimInstance Win32_OperatingSystem
+'OS_CAPTION=' + $os.Caption
+'OS_VERSION=' + $os.Version
+'OS_BUILD=' + $os.BuildNumber
+'OS_LASTBOOT=' + $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss')
+'OS_UPTIME_SEC=' + [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds
+'OS_FREEMEM_KB=' + $os.FreePhysicalMemory
+'TOTALMEM_BYTES=' + (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+'CPU=' + (Get-CimInstance Win32_Processor).Name.Trim()
+Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { 'DISK=' + $_.DeviceID + '|' + $_.Size + '|' + $_.FreeSpace }
+if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { 'REBOOT=cbs' }
+if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { 'REBOOT=wu' }
+if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations).PendingFileRenameOperations) { 'REBOOT=fileops' }
+'DOMAIN=' + (Get-CimInstance Win32_ComputerSystem).PartOfDomain + '|' + (Get-CimInstance Win32_ComputerSystem).Domain
+'HOSTNAME=' + $env:COMPUTERNAME

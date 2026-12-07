@@ -18,10 +18,34 @@ debug exe and ships the release one, and both must reflect the same code.
 
 Cargo workspace. `crates/hema_ui` is the shared library every hema app uses
 (theme, language, settings storage, admin auth, renderer fallback, process
-launching). `crates/toolbox` is the launcher. New tools are new crates —
-use hema_ui, copy the toolbox's structure. Build a single crate with
-`build.cmd build -p <name>`. Generate the admin password hash with
+launching, `cmd` for hidden cp850-safe command/powershell runs, `jobs` for
+background threads, `shell` for the login/header/settings frame, `confirm`
+modal). `crates/toolbox` is the launcher. The five supporter tools are crates
+too: `script_center`, `wifi_analyzer`, `log_collector`, `m365_toolkit`,
+`network_system` — each a standalone exe with its own admin login, own
+installer, 5 languages, structured per `crates/<tool>/{src,i18n_table.py,
+installer.iss}`. New tools are new crates — use hema_ui, copy an existing
+tool's structure. Build a single crate with `build.cmd build -p <name>`.
+Generate the admin password hash with
 `build.cmd run -p hema_ui --example hash_password`.
+
+**Every tool crate needs a `build.rs` with `winresource`** (copies the crate
+version into the exe's version resource) — Rust exes have no version info by
+default, and the toolbox's update detection reads it. Copy `build.rs` +
+the `[build-dependencies] winresource` line from any existing tool crate.
+
+Tool gotchas:
+- wifi_analyzer: netsh output is language-dependent AND cp850 — the parser in
+  `netinfo.rs`/`wlan.rs` is label-agnostic, fixtures (de+en) frozen in `tests/`.
+- log_collector: `wevtutil` writes UTF-16-ish ANSI mix — use `run_ansi` in
+  hema_ui::cmd, never the cp850 path. Logs capped per source before zipping.
+- m365_toolkit: inventory is a powershell script (`inventory.ps1`) emitting
+  KEY=VALUE; OneDrive/Teams exist as user- AND machine-wide installs — check
+  both `%LOCALAPPDATA%` and `%ProgramFiles%`.
+- network_system: adapter names go into powershell single-quoted strings —
+  validate against `'"\r\n` before interpolating. DNS/Winsock/IP actions run
+  elevated via `hema_ui::cmd::powershell_elevated` (UAC wrapper, `__HEMA_EXIT_`
+  sentinel).
 
 ## Script Center notes
 
@@ -32,20 +56,60 @@ use hema_ui, copy the toolbox's structure. Build a single crate with
   `needs_admin` assumptions before copying tasks.
 - Elevated runs go through a wrapper .cmd + `Start-Process -Verb RunAs`;
   completion is detected via a sentinel line in the output file.
-- Keyboard testing works headlessly (SendKeys); mouse-click automation was
-  unreliable because screenshots/rect math drifted — prefer keyboard paths.
+- `.ps1` files must be UTF-8 **with BOM**: Windows PowerShell 5.1 reads
+  BOM-less files as ANSI ("ü" -> "Ã¼"). `library::encode` always writes the
+  BOM for ps1; batch files never get one (cp850/UTF-8 kept as loaded).
+  Metadata parsing strips the BOM first.
+- Library layout (`src/library.rs`): own scripts in `scripts\`, replaced hema
+  scripts in `overrides\` (shadow the bundled file, original untouched),
+  `backups\` (last 5 per script), `library.json` = sync index for the future
+  cloud (hash + timestamp per local change). Run history: `src/history.rs`.
+  Debug builds read bundled scripts straight from `crates/script_center/scripts`.
+- `hema-param: Name | Label | Default` -> input fields; values containing
+  `" % ! ^ & | < >` or newlines are refused (cmd.exe contexts).
+- Widgets whose surroundings change while typing need a fixed `.id(...)`,
+  otherwise egui's auto ids shift and the field loses focus mid-typing.
+- UI automation: call `SetProcessDPIAware` before `GetWindowRect` /
+  `SetCursorPos` — then clicks land exactly (the earlier drift was DPI
+  scaling). Focus the window with `[Microsoft.VisualBasic.Interaction]::AppActivate(pid)`.
 
 ## Installer
 
 ```cmd
 build.cmd build --release
-stage_bundle.cmd          # copies launcher + pdfTool (+ pdfium.dll) into staging\
+stage_bundle.cmd          # launcher + pdfTool + pcvisit + all 5 tool installers into staging\
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
 pdfTool artifacts come from `PDFTOOL_DIR` (default
 `..\hema_pdfTool\target\release`; build that project in release first).
 Bump `AppVersion` in `installer.iss` when the crate version changes.
+
+Supporter-tool installers: each tool crate has its own `installer.iss` —
+compile with `ISCC.exe crates\<tool>\installer.iss` from the repo root
+(paths inside are relative to root). Output lands in the repo-root
+`installer\` folder. `stage_bundle.cmd` copies them version-independently
+(`hema_<tool>-Setup-*.exe` wildcard) into `staging\installers\` (flat) and the
+toolbox installer ships them as `{app}\installers\` — that is the offline
+reinstall source. The toolbox (`crates/toolbox/src/manage.rs`) finds bundled
+installers in `installers\` next to its own exe (dev fallback: repo-root
+`installer\`), matches them to tools strictly by filename pattern
+`hema_<stem>-Setup-<version>.exe` (newest version wins), compares exe file
+versions (`version.rs`), and silent-installs/uninstalls Inno installers
+(`/VERYSILENT` / `unins000.exe`). Detection (`launcher.rs` `SUPPORTER_TOOLS`):
+installed under `%LOCALAPPDATA%\Programs\<InstallDirName>` (must match each
+installer.iss), dev builds next to the toolbox exe in `target\`. DevBuild
+origin intentionally counts as NOT installed so the install flow stays
+testable on the dev machine.
+
+Inno gotchas: `%LOCALAPPDATA%` does not expand in bash — use the full path
+`C:/Users/<you>/AppData/Local/Programs/Inno Setup 6/ISCC.exe`. Compile takes
+~2 s per tool, ~12 s for the toolbox. NEVER write installer.iss or .ps1 files
+through bash heredocs: bash mangles backslash sequences (`\n` in paths becomes
+a newline etc). Use the write/edit tools or python patch scripts written as
+files instead. `build.cmd build` for the whole workspace fails with
+`Zugriff verweigert (os error 5)` when any tool exe is running — kill running
+tool instances first or build single crates with `-p`.
 
 ## Code layout
 
@@ -61,8 +125,10 @@ Bump `AppVersion` in `installer.iss` when the crate version changes.
   `..\hema-website\src\data\site.ts`, keep in sync)
 - `src/app/` — egui UI, one file per screen: `home.rs` (start page),
   `support.rs` (help guide), `tools.rs` (customer tool cards), `admin.rs`
-  (supporter login + `PRO_TOOLS` placeholders), `windows.rs` (about /
-  diagnostics), `theme.rs` (`big_choice`, `card`, `step_badge`)
+  (supporter login + real cards for all 5 supporter tools: version, origin
+  pill, start, install/update/uninstall with spinner + confirm modal),
+  `windows.rs` (about / diagnostics), `theme.rs` (`big_choice`, `card`,
+  `step_badge`)
 - Navigation: `Screen` enum in `app/mod.rs`; `go()` ends the supporter
   session whenever the supporter area is left (Esc / Start / Abmelden).
 
@@ -83,7 +149,10 @@ Adding a customer tool: add a `ToolSpec` to `TOOLS`, an icon/description mapping
 
 Measure: start `staging\hema_toolbox.exe`, then compare `Get-Process
 hema_toolbox` CPU over 10 s and `Win32_PerfFormattedData_PerfProc_Process`
-`WorkingSetPrivate`.
+`WorkingSetPrivate` — but note the perf counters lag/miss instances; for RAM
+prefer `(Get-Process <name> | Measure-Object WorkingSet64 -Sum)`. Measured for
+all 5 supporter tools (release): 0 CPU/10s idle, ~106 MB total each
+(2 processes: parent watchdog + glow child) — same profile as the toolbox.
 
 ## UI screenshots for checking layout
 

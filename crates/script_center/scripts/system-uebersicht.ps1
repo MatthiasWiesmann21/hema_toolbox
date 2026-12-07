@@ -1,4 +1,4 @@
-# hema-title: System-Übersicht
+﻿# hema-title: System-Übersicht
 # hema-description: Schnelle Übersicht: Gerät, Windows, RAM, Festplatten, Uptime. Read-only.
 # hema-category: System
 # hema-admin: false

@@ -1,0 +1,28 @@
+
+Es ist 1 Schnittstelle auf dem System vorhanden:
+
+    Name                   : WLAN
+    Beschreibung            : RZ616 Wi-Fi 6E 160MHz
+    GUID                   : 00000000-0000-4000-8000-000000000001
+    Physische Adresse       : 02:00:5e:00:55:17
+    Benutzeroberflächentyp         : Primär
+    Status                  : Verbunden
+    SSID                   : hema-Test 5Ghz
+    AP BSSID               : 02:00:5e:48:23:a0
+    Bereich                   : 5 GHz
+    Kanal                : 100
+    VerbundeneS Akm-Verschlüsselungsverfahren : [ akm = 00-0f-ac:08, Chiffre = 00-0f-ac:04 ]
+    Netzwerktyp            : Infrastruktur
+    Funktyp                   : 802.11ax
+    Authentifizierung   : WPA3-Personal  (H2E)
+    Verschlüsselungsverfahren                 : CCMP
+    Verbindungsmodus        : Automat. Verbindung
+    Empfangsrate (MBit/s)  : 2402
+    Übertragungsrate (MBit/s) : 2402
+    Signal              : 84% 
+    RSSI                   : -53
+    Profil                 : hema-Test 5Ghz 
+    QoS MSCS konfiguriert         : 0
+    QoS-Zuordnung konfiguriert         : 0
+    Durch Richtlinie zugelassene QoS-Zuordnung   :  0
+

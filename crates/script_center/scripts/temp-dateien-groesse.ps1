@@ -1,4 +1,4 @@
-# hema-title: Temp-Dateien-Grösse
+﻿# hema-title: Temp-Dateien-Grösse
 # hema-description: Zeigt, wie viel Platz temporäre Dateien belegen. Löscht nichts.
 # hema-category: System
 # hema-admin: false

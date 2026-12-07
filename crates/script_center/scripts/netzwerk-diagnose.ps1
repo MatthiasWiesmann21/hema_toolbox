@@ -1,4 +1,4 @@
-# hema-title: Netzwerk-Diagnose
+﻿# hema-title: Netzwerk-Diagnose
 # hema-description: Prüft Verbindung, Gateway und DNS-Auflösung. Read-only, verändert nichts.
 # hema-category: Netzwerk
 # hema-admin: false

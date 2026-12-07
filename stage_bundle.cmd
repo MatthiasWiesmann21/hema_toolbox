@@ -32,4 +32,19 @@ if exist "%PCVISIT_EXE%" (
 ) else (
   echo NOTE: pcvisit not bundled - the download link will be used
 )
+
+rem Supporter tool installers for offline install/update from the toolbox.
+rem Missing tools are skipped with a note (their card then offers no
+rem install button) so partial developer builds still work.
+mkdir staging\installers || exit /b 1
+set "BUNDLED=0"
+for %%T in (hema_script_center hema_wifi_analyzer hema_m365_toolkit hema_network_system hema_log_collector) do (
+  if exist "installer\%%T-Setup-*.exe" (
+    copy /y "installer\%%T-Setup-*.exe" staging\installers\ >nul || exit /b 1
+    set "BUNDLED=1"
+    echo bundled %%T installer
+  ) else (
+    echo NOTE: installer\%%T-Setup-*.exe missing - build it with ISCC first
+  )
+)
 echo staging\ ready

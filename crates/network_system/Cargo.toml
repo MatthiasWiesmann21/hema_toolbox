@@ -1,0 +1,13 @@
+[package]
+name = "hema_network_system"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe.workspace = true
+egui-phosphor.workspace = true
+hema_ui = { path = "../hema_ui" }
+anyhow.workspace = true
+
+[build-dependencies]
+winresource = "0.1"

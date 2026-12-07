@@ -1,0 +1,12 @@
+
+Es ist 1 Schnittstelle auf dem System vorhanden:
+
+    Name                   : WLAN
+    Beschreibung            : RZ616 Wi-Fi 6E 160MHz
+    GUID                   : 00000000-0000-4000-8000-000000000001
+    Physische Adresse       : 02:00:5e:00:55:17
+    Benutzeroberflächentyp         : Primär
+    Status                  : Getrennt
+    Funkstatus           : Hardware Ein
+                             Software Ein
+

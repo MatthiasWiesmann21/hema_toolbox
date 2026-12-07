@@ -29,20 +29,19 @@ impl LoginState {
     }
 }
 
-/// Planned protected tools. Stable ids for later permissions / updates.
+/// Protected tools, wired to their launcher specs.
 struct ProTool {
-    #[allow(dead_code)]
-    id: &'static str,
+    spec: &'static crate::launcher::ToolSpec,
     icon: &'static str,
     text: fn(&Tr) -> (&'static str, &'static str),
 }
 
 const PRO_TOOLS: [ProTool; 5] = [
-    ProTool { id: "script_center", icon: icon::TERMINAL_WINDOW, text: |t| (t.pro_scripts, t.pro_scripts_desc) },
-    ProTool { id: "wifi_analyzer", icon: icon::WIFI_HIGH, text: |t| (t.pro_wifi, t.pro_wifi_desc) },
-    ProTool { id: "m365_toolkit", icon: icon::ENVELOPE_SIMPLE, text: |t| (t.pro_m365, t.pro_m365_desc) },
-    ProTool { id: "network_system", icon: icon::NETWORK, text: |t| (t.pro_network, t.pro_network_desc) },
-    ProTool { id: "log_collector", icon: icon::FILE_TEXT, text: |t| (t.pro_logs, t.pro_logs_desc) },
+    ProTool { spec: &crate::launcher::SCRIPT_CENTER, icon: icon::TERMINAL_WINDOW, text: |t| (t.pro_scripts, t.pro_scripts_desc) },
+    ProTool { spec: &crate::launcher::WIFI_ANALYZER, icon: icon::WIFI_HIGH, text: |t| (t.pro_wifi, t.pro_wifi_desc) },
+    ProTool { spec: &crate::launcher::M365_TOOLKIT, icon: icon::ENVELOPE_SIMPLE, text: |t| (t.pro_m365, t.pro_m365_desc) },
+    ProTool { spec: &crate::launcher::NETWORK_SYSTEM, icon: icon::NETWORK, text: |t| (t.pro_network, t.pro_network_desc) },
+    ProTool { spec: &crate::launcher::LOG_COLLECTOR, icon: icon::FILE_TEXT, text: |t| (t.pro_logs, t.pro_logs_desc) },
 ];
 
 impl ToolboxApp {
@@ -121,7 +120,7 @@ impl ToolboxApp {
     pub(super) fn admin(&mut self, ui: &mut egui::Ui) {
         let t = self.tr();
         let mut logout = false;
-        let mut launch_sc = None;
+        let mut action = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             centered_column(ui, 860.0, |ui| {
                 ui.horizontal(|ui| {
@@ -147,9 +146,17 @@ impl ToolboxApp {
                         for tool in row {
                             ui.vertical(|ui| {
                                 ui.set_width(w);
-                                let sc = (tool.id == "script_center").then_some(&self.script_center);
-                                if let Some(exe) = pro_card(ui, t, tool, sc) {
-                                    launch_sc = Some(exe);
+                                let det = crate::launcher::SUPPORTER_TOOLS
+                                    .iter()
+                                    .position(|s| s.id == tool.spec.id)
+                                    .and_then(|i| self.supporter.get(i));
+                                let bundle = self
+                                    .bundles
+                                    .iter()
+                                    .find(|b| b.tool_id == crate::manage::installer_stem(tool.spec));
+                                let job = self.manage_job.as_ref().map(|j| (j.tool_id, j.uninstalling));
+                                if let Some(act) = pro_card(ui, t, tool, det, bundle, job) {
+                                    action = Some((tool.spec, act));
                                 }
                             });
                         }
@@ -158,27 +165,80 @@ impl ToolboxApp {
                 }
             });
         });
-        if let Some(exe) = launch_sc {
-            self.launch(&crate::launcher::SCRIPT_CENTER, &exe);
+        if let Some((spec, act)) = action {
+            match act {
+                CardAction::Launch(exe) => {
+                    self.launch(spec, &exe);
+                }
+                CardAction::Install => self.start_install(spec),
+                CardAction::UninstallAsk => self.uninstall_pending = Some(spec),
+            }
         }
+        self.uninstall_modal(ui);
         if logout {
             settings::log("supporter logout");
             self.go(Screen::Home);
             self.status = Some(t.msg_logged_out.into());
         }
     }
+
+    /// Confirmation modal for uninstalling a supporter tool.
+    fn uninstall_modal(&mut self, ui: &mut egui::Ui) {
+        let Some(spec) = self.uninstall_pending else { return };
+        let t = self.tr();
+        let mut close = false;
+        let mut confirm = false;
+        egui::Modal::new(egui::Id::new("uninstall_modal")).show(ui.ctx(), |ui| {
+            ui.set_width(400.0);
+            ui.label(RichText::new(fmt(t.uninstall_title, &[("name", &spec.name)])).size(17.0).strong());
+            ui.add_space(6.0);
+            ui.label(RichText::new(t.uninstall_body).weak());
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let danger = egui::Button::new(RichText::new(t.pro_uninstall).color(egui::Color32::WHITE)).fill(theme::ERROR);
+                if ui.add(danger).clicked() {
+                    confirm = true;
+                }
+                if ui.button(t.cancel).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if confirm {
+            let exe = crate::launcher::SUPPORTER_TOOLS
+                .iter()
+                .position(|s| s.id == spec.id)
+                .and_then(|i| self.supporter.get(i))
+                .and_then(|d| d.exe.clone());
+            if let Some(exe) = exe {
+                self.start_uninstall(spec, exe);
+            }
+            self.uninstall_pending = None;
+        } else if close {
+            self.uninstall_pending = None;
+        }
+    }
 }
 
-/// Renders one pro tool card. Returns the exe to launch when its start
-/// button was clicked. `sc` is the detection for the Script Center card.
+/// What the user asked a card to do.
+pub(super) enum CardAction {
+    Launch(std::path::PathBuf),
+    Install,
+    UninstallAsk,
+}
+
+/// Renders one pro tool card: detection status, version, start button and
+/// the install/update/uninstall actions the bundled installers allow.
 fn pro_card(
     ui: &mut egui::Ui,
     t: &Tr,
     tool: &ProTool,
-    sc: Option<&crate::launcher::Detection>,
-) -> Option<std::path::PathBuf> {
+    det: Option<&crate::launcher::Detection>,
+    bundle: Option<&crate::manage::Bundle>,
+    job: Option<(&'static str, bool)>,
+) -> Option<CardAction> {
     let (name, desc) = (tool.text)(t);
-    let mut launch = None;
+    let mut action = None;
     theme::card(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(96.0);
@@ -186,54 +246,99 @@ fn pro_card(
             ui.label(RichText::new(tool.icon).size(30.0).color(theme::ACCENT));
             ui.add_space(4.0);
             ui.vertical(|ui| {
-                match sc {
-                    // Implemented tool: real status, path and start button.
-                    Some(det) => {
-                        let (status_text, status_color) = super::status_label(t, &det.status);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(name).size(16.0).strong());
-                            theme::pill(ui, status_text, status_color.gamma_multiply(0.18), status_color);
-                        });
-                        ui.label(RichText::new(desc).weak());
-                        match &det.exe {
-                            Some(exe) => {
-                                let origin = det.origin.map(|o| super::origin_label(t, o)).unwrap_or("");
-                                let path = exe.display().to_string();
-                                ui.add(
-                                    egui::Label::new(RichText::new(format!("{origin} · {path}")).small().weak())
-                                        .truncate(),
-                                )
-                                .on_hover_text(path);
-                            }
-                            None => {
-                                ui.label(RichText::new(t.pro_not_installed).small().weak());
-                            }
-                        }
-                        ui.add_space(6.0);
-                        let ready = det.ready_exe();
-                        if ui
-                            .add_enabled(ready.is_some(), theme::primary(theme::label(icon::PLAY, t.launch, false)))
-                            .on_hover_text(t.launch_tip)
-                            .clicked()
-                            && let Some(exe) = ready
-                        {
-                            launch = Some(exe.to_path_buf());
-                        }
+                let Some(det) = det else {
+                    ui.label(RichText::new(name).size(16.0).strong());
+                    ui.label(RichText::new(desc).weak());
+                    return;
+                };
+                let (status_text, status_color) = super::status_label(t, &det.status);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).size(16.0).strong());
+                    theme::pill(ui, status_text, status_color.gamma_multiply(0.18), status_color);
+                });
+                ui.label(RichText::new(desc).weak());
+                match &det.exe {
+                    Some(exe) => {
+                        let origin = det.origin.map(|o| super::origin_label(t, o)).unwrap_or("");
+                        let version = det.version.as_deref().map(|v| format!("v{} · ", crate::version::short(v))).unwrap_or_default();
+                        let path = exe.display().to_string();
+                        ui.add(
+                            egui::Label::new(RichText::new(format!("{version}{origin} · {path}")).small().weak()).truncate(),
+                        )
+                        .on_hover_text(path);
                     }
-                    // Placeholder for the planned tools.
                     None => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(name).size(16.0).strong());
-                            theme::pill(ui, t.coming_soon, theme::WARN.gamma_multiply(0.15), theme::WARN);
-                        });
-                        ui.label(RichText::new(desc).weak());
-                        ui.add_space(6.0);
-                        ui.add_enabled(false, egui::Button::new(theme::label(icon::PLAY, t.launch, false)))
-                            .on_disabled_hover_text(t.coming_soon);
+                        ui.label(RichText::new(t.pro_not_installed).small().weak());
                     }
                 }
+                ui.add_space(6.0);
+
+                // While this tool is being installed/uninstalled: progress
+                // instead of buttons.
+                if let Some((job_tool, uninstalling)) = job
+                    && job_tool == tool.spec.id
+                {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new(if uninstalling { t.pro_uninstalling } else { t.pro_installing }).weak());
+                    });
+                    return;
+                }
+                let busy = job.is_some();
+                // Only installer-managed origins count as "installed" for
+                // install/update decisions: a dev build or a copy bundled
+                // inside the toolbox is not an installation, and offering
+                // the real install next to it is both useful (dev testing)
+                // and harmless in production (never occurs there).
+                let installed_version = match det.origin {
+                    Some(crate::launcher::Origin::UserInstall) | Some(crate::launcher::Origin::SystemInstall) => det.version.as_deref(),
+                    _ => None,
+                };
+                let availability = crate::manage::availability(installed_version, bundle);
+                ui.horizontal(|ui| {
+                    // Start button (when ready).
+                    let ready = det.ready_exe();
+                    if ui
+                        .add_enabled(ready.is_some() && !busy, theme::primary(theme::label(icon::PLAY, t.launch, false)))
+                        .on_hover_text(t.launch_tip)
+                        .clicked()
+                        && let Some(exe) = ready
+                    {
+                        action = Some(CardAction::Launch(exe.to_path_buf()));
+                    }
+
+                    // Install / update from the bundled installer.
+                    match &availability {
+                        crate::manage::Availability::Installable { version } => {
+                            let label = format!("{} (v{})", t.pro_install, crate::version::short(version));
+                            if ui.add_enabled(!busy, theme::primary(theme::label(icon::DOWNLOAD_SIMPLE, &label, false))).clicked() {
+                                action = Some(CardAction::Install);
+                            }
+                        }
+                        crate::manage::Availability::Update { from, to } => {
+                            let label = format!("{} (v{} → v{})", t.pro_update, crate::version::short(from), crate::version::short(to));
+                            if ui.add_enabled(!busy, theme::primary(theme::label(icon::ARROW_CLOCKWISE, &label, false))).clicked() {
+                                action = Some(CardAction::Install);
+                            }
+                        }
+                        _ => {
+                            if det.exe.is_none() && bundle.is_none() {
+                                ui.label(RichText::new(t.pro_no_installer).small().weak());
+                            }
+                        }
+                    }
+
+                    // Uninstall — only installer-managed origins.
+                    if crate::manage::uninstallable(det.origin)
+                        && ui
+                            .add_enabled(!busy, egui::Button::new(theme::label(icon::TRASH, t.pro_uninstall, false)))
+                            .clicked()
+                    {
+                        action = Some(CardAction::UninstallAsk);
+                    }
+                });
             });
         });
     });
-    launch
+    action
 }

@@ -1,4 +1,4 @@
-# hema-title: Druckaufträge anzeigen
+﻿# hema-title: Druckaufträge anzeigen
 # hema-description: Listet alle wartenden Druckaufträge und den Status der Drucker. Read-only.
 # hema-category: Drucker
 # hema-admin: false
