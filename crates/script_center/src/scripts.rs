@@ -654,9 +654,13 @@ mod tests {
     #[test]
     fn batch_run_decodes_cp850_output() {
         // A batch file echoing raw cp850 bytes: \x84=ae \x81=ue written as escapes.
+        // The chcp line forces cp850 inside the batch — cmd.exe parses batch
+        // lines in the console codepage, which differs per machine (the CI
+        // runner is not cp850) and would corrupt the bytes before echo sees
+        // them. Being ASCII, the chcp line itself parses everywhere.
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("umlauts.cmd");
-        std::fs::write(&p, b"@echo off\r\necho Gr\x81sse \x84hnlich\r\n").unwrap();
+        std::fs::write(&p, b"@echo off\r\nchcp 850>nul\r\necho Gr\x81sse \x84hnlich\r\n").unwrap();
         let entry = parse_script(&p, Origin::User).unwrap();
         let handle = run_streamed(&entry, &[]);
         let mut out = String::new();
