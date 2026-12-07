@@ -30,6 +30,13 @@ enum Screen {
     Admin,
 }
 
+/// Outcome of a successful online update check: tools with a newer
+/// remote installer, plus a newer toolbox installer when there is one.
+pub(super) struct UpdateSummary {
+    pub outdated: Vec<crate::update::RemoteApp>,
+    pub toolbox: Option<crate::update::RemoteApp>,
+}
+
 /// A running install/uninstall of a supporter tool.
 pub(super) struct ManageJob {
     pub tool_id: &'static str,
@@ -50,6 +57,15 @@ pub struct ToolboxApp {
     bundles: Vec<crate::manage::Bundle>,
     /// Running install/uninstall — buttons are disabled while `Some`.
     manage_job: Option<ManageJob>,
+    /// Online update check: running job, then its outcome.
+    update_check: Option<hema_ui::jobs::Job<Result<crate::update::Manifest, String>>>,
+    update_result: Option<Result<UpdateSummary, String>>,
+    /// Downloads of outdated tool installers.
+    update_dl: Option<hema_ui::jobs::Job<Result<usize, String>>>,
+    /// Download of a newer toolbox installer; when it finishes the
+    /// installer starts and this process exits.
+    self_update_dl: Option<hema_ui::jobs::Job<Result<std::path::PathBuf, String>>>,
+    self_update_confirm: bool,
     /// Tool awaiting the uninstall confirmation modal.
     uninstall_pending: Option<&'static crate::launcher::ToolSpec>,
     /// Last status message; `None` shows the localized "ready" hint.
@@ -75,6 +91,11 @@ impl ToolboxApp {
             supporter: Vec::new(),
             bundles: Vec::new(),
             manage_job: None,
+            update_check: None,
+            update_result: None,
+            update_dl: None,
+            self_update_dl: None,
+            self_update_confirm: false,
             uninstall_pending: None,
             pcvisit,
             status: None,
@@ -194,6 +215,134 @@ impl ToolboxApp {
             uninstalling: true,
             job: hema_ui::jobs::Job::spawn(move || crate::manage::uninstall(&exe).map_err(|e| format!("{e:#}"))),
         });
+    }
+
+    /// Starts the manual online update check (button in the supporter area).
+    pub(super) fn start_update_check(&mut self) {
+        if self.update_check.is_some() {
+            return;
+        }
+        settings::log("online update check started");
+        self.update_result = None;
+        self.update_check = Some(hema_ui::jobs::Job::spawn(|| crate::update::fetch_manifest().map_err(|e| format!("{e:#}"))));
+    }
+
+    /// Best locally available version per supporter tool id — installed
+    /// (real installer origins only) or bundled, whichever is newer.
+    fn local_versions(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for spec in crate::launcher::SUPPORTER_TOOLS {
+            let mut best: Option<String> = None;
+            let mut offer = |v: Option<&str>| {
+                if let Some(v) = v
+                    && best.as_deref().is_none_or(|b| crate::version::compare(v, b) == std::cmp::Ordering::Greater)
+                {
+                    best = Some(v.to_string());
+                }
+            };
+            let det = crate::launcher::SUPPORTER_TOOLS
+                .iter()
+                .position(|s| s.id == spec.id)
+                .and_then(|i| self.supporter.get(i));
+            if let Some(det) = det
+                && matches!(det.origin, Some(crate::launcher::Origin::UserInstall) | Some(crate::launcher::Origin::SystemInstall))
+            {
+                offer(det.version.as_deref());
+            }
+            offer(
+                self.bundles
+                    .iter()
+                    .find(|b| b.tool_id == crate::manage::installer_stem(spec))
+                    .map(|b| b.version.as_str()),
+            );
+            if let Some(v) = best {
+                out.push((crate::manage::installer_stem(spec).to_string(), v));
+            }
+        }
+        out
+    }
+
+    /// Downloads all outdated tool installers into the verified cache.
+    pub(super) fn start_update_download(&mut self) {
+        let Some(Ok(summary)) = &self.update_result else { return };
+        if summary.outdated.is_empty() || self.update_dl.is_some() {
+            return;
+        }
+        let apps: Vec<crate::update::RemoteApp> = summary.outdated.clone();
+        settings::log(&format!("downloading {} update(s)", apps.len()));
+        self.update_dl = Some(hema_ui::jobs::Job::spawn(move || {
+            let mut done = 0usize;
+            for app in &apps {
+                crate::update::download_installer(app).map_err(|e| format!("{}: {e:#}", app.id))?;
+                done += 1;
+            }
+            Ok(done)
+        }));
+    }
+
+    /// Downloads the newer toolbox installer; `poll_update_jobs` starts it
+    /// and exits once the download is verified.
+    pub(super) fn start_self_update(&mut self) {
+        let Some(Ok(summary)) = &self.update_result else { return };
+        let Some(app) = summary.toolbox.clone() else { return };
+        if self.self_update_dl.is_some() {
+            return;
+        }
+        settings::log("downloading toolbox self-update");
+        self.self_update_dl = Some(hema_ui::jobs::Job::spawn(move || {
+            crate::update::download_installer(&app).map_err(|e| format!("{e:#}"))
+        }));
+    }
+
+    /// Polls the three update jobs: check, tool downloads, self-update.
+    fn poll_update_jobs(&mut self, ctx: &egui::Context) {
+        let t = self.tr();
+        if let Some(result) = hema_ui::jobs::take(&mut self.update_check, ctx) {
+            self.update_result = Some(match result {
+                Ok(manifest) => {
+                    let local = self.local_versions();
+                    let outdated: Vec<crate::update::RemoteApp> =
+                        crate::update::outdated(&manifest, &local).into_iter().cloned().collect();
+                    let toolbox = crate::update::toolbox_update(&manifest).cloned();
+                    settings::log(&format!(
+                        "update check: {} tool update(s), toolbox: {}",
+                        outdated.len(),
+                        toolbox.as_ref().map(|a| a.version.as_str()).unwrap_or("none")
+                    ));
+                    Ok(UpdateSummary { outdated, toolbox })
+                }
+                Err(e) => {
+                    settings::log(&format!("update check failed: {e}"));
+                    Err(e)
+                }
+            });
+        }
+        if let Some(result) = hema_ui::jobs::take(&mut self.update_dl, ctx) {
+            self.status = Some(match result {
+                Ok(count) => {
+                    // The verified downloads now outrank the bundled
+                    // installers — rescan so the cards offer them.
+                    self.detect_all();
+                    fmt(t.upd_done, &[("count", &count)])
+                }
+                Err(e) => fmt(t.upd_failed, &[("err", &e)]),
+            });
+        }
+        if let Some(result) = hema_ui::jobs::take(&mut self.self_update_dl, ctx) {
+            match result {
+                Ok(installer) => {
+                    settings::log("starting toolbox self-update, exiting");
+                    if let Err(e) = crate::update::run_self_update(&installer) {
+                        settings::log(&format!("self-update start failed: {e:#}"));
+                        self.status = Some(fmt(t.upd_failed, &[("err", &format!("{e:#}"))]));
+                    }
+                }
+                Err(e) => {
+                    settings::log(&format!("self-update download failed: {e}"));
+                    self.status = Some(fmt(t.upd_failed, &[("err", &e)]));
+                }
+            }
+        }
     }
 
     fn launch(&mut self, spec: &ToolSpec, exe: &std::path::Path) -> bool {
@@ -401,6 +550,7 @@ impl eframe::App for ToolboxApp {
         let ctx = ui.ctx().clone();
         self.redetect_on_focus(&ctx);
         self.poll_manage_job(&ctx);
+        self.poll_update_jobs(&ctx);
         self.idle_check(&ctx);
         self.shortcuts(&ctx);
         self.header(ui);

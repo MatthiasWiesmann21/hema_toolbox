@@ -153,6 +153,20 @@ pub struct Tr {
     pub pro_wu_desc: &'static str,
     pub pro_logs: &'static str,
     pub pro_logs_desc: &'static str,
+    /// Online update check in the supporter area.
+    pub upd_check: &'static str,
+    pub upd_checking: &'static str,
+    pub upd_offline: &'static str,
+    pub upd_none: &'static str,
+    pub upd_row: &'static str,
+    pub upd_download: &'static str,
+    pub upd_downloading: &'static str,
+    pub upd_done: &'static str,
+    pub upd_failed: &'static str,
+    pub upd_toolbox_row: &'static str,
+    pub upd_toolbox_install: &'static str,
+    pub upd_toolbox_title: &'static str,
+    pub upd_toolbox_body: &'static str,
 }
 
 pub const DE: Tr = Tr {
@@ -283,6 +297,20 @@ pub const DE: Tr = Tr {
     pro_wu_desc: "Windows Update reparieren und Komponenten zurücksetzen.",
     pro_logs: "Log-Sammler",
     pro_logs_desc: "System- und Anwendungsprotokolle für den Support sammeln.",
+    upd_check: "Online nach Updates suchen",
+    upd_checking: "Suche nach Updates …",
+    upd_offline: "Keine Verbindung – gebündelte Version wird verwendet.",
+    upd_none: "Alles ist aktuell.",
+    upd_row: "{name} v{version} verfügbar",
+    upd_download: "Herunterladen",
+    upd_downloading: "Updates werden heruntergeladen …",
+    upd_done: "{count} Update(s) heruntergeladen – über die Karten installieren.",
+    upd_failed: "Update-Download fehlgeschlagen: {err}",
+    upd_toolbox_row: "Toolbox v{version} verfügbar",
+    upd_toolbox_install: "Jetzt aktualisieren",
+    upd_toolbox_title: "Toolbox aktualisieren",
+    upd_toolbox_body: "Die Toolbox wird geschlossen und das Update installiert sich. Danach startest du sie wie gewohnt neu.",
+
 };
 
 pub const EN: Tr = Tr {
@@ -413,6 +441,20 @@ pub const EN: Tr = Tr {
     pro_wu_desc: "Repair Windows Update and reset components.",
     pro_logs: "Log collector",
     pro_logs_desc: "Collect system and application logs for support.",
+    upd_check: "Check online for updates",
+    upd_checking: "Checking for updates …",
+    upd_offline: "No connection – the bundled version is used.",
+    upd_none: "Everything is up to date.",
+    upd_row: "{name} v{version} available",
+    upd_download: "Download",
+    upd_downloading: "Downloading updates …",
+    upd_done: "{count} update(s) downloaded – install via the cards.",
+    upd_failed: "Update download failed: {err}",
+    upd_toolbox_row: "Toolbox v{version} available",
+    upd_toolbox_install: "Update now",
+    upd_toolbox_title: "Update the toolbox",
+    upd_toolbox_body: "The toolbox will close and the update will install. Afterwards you can start it again as usual.",
+
 };
 
 pub const FR: Tr = Tr {
@@ -543,6 +585,20 @@ pub const FR: Tr = Tr {
     pro_wu_desc: "Réparer Windows Update et réinitialiser les composants.",
     pro_logs: "Collecteur de journaux",
     pro_logs_desc: "Collecter les journaux système et applicatifs pour le support.",
+    upd_check: "Rechercher des mises à jour en ligne",
+    upd_checking: "Recherche de mises à jour …",
+    upd_offline: "Pas de connexion – la version intégrée est utilisée.",
+    upd_none: "Tout est à jour.",
+    upd_row: "{name} v{version} disponible",
+    upd_download: "Télécharger",
+    upd_downloading: "Téléchargement des mises à jour …",
+    upd_done: "{count} mise(s) à jour téléchargée(s) – installez-les via les cartes.",
+    upd_failed: "Échec du téléchargement : {err}",
+    upd_toolbox_row: "Toolbox v{version} disponible",
+    upd_toolbox_install: "Mettre à jour",
+    upd_toolbox_title: "Mettre à jour la toolbox",
+    upd_toolbox_body: "La toolbox va se fermer et la mise à jour s'installera. Redémarrez-la ensuite comme d'habitude.",
+
 };
 
 pub const ES: Tr = Tr {
@@ -673,6 +729,20 @@ pub const ES: Tr = Tr {
     pro_wu_desc: "Reparar Windows Update y restablecer componentes.",
     pro_logs: "Recopilador de registros",
     pro_logs_desc: "Recopilar registros del sistema y aplicaciones para soporte.",
+    upd_check: "Buscar actualizaciones en línea",
+    upd_checking: "Buscando actualizaciones …",
+    upd_offline: "Sin conexión – se usa la versión incluida.",
+    upd_none: "Todo está actualizado.",
+    upd_row: "{name} v{version} disponible",
+    upd_download: "Descargar",
+    upd_downloading: "Descargando actualizaciones …",
+    upd_done: "{count} actualización(es) descargada(s) – instálalas desde las tarjetas.",
+    upd_failed: "Error al descargar: {err}",
+    upd_toolbox_row: "Toolbox v{version} disponible",
+    upd_toolbox_install: "Actualizar ahora",
+    upd_toolbox_title: "Actualizar la toolbox",
+    upd_toolbox_body: "La toolbox se cerrará y la actualización se instalará. Después vuelve a abrirla como siempre.",
+
 };
 
 pub const IT: Tr = Tr {
@@ -803,6 +873,20 @@ pub const IT: Tr = Tr {
     pro_wu_desc: "Riparare Windows Update e reimpostare i componenti.",
     pro_logs: "Raccolta log",
     pro_logs_desc: "Raccogliere log di sistema e applicazioni per il supporto.",
+    upd_check: "Cerca aggiornamenti online",
+    upd_checking: "Ricerca aggiornamenti …",
+    upd_offline: "Nessuna connessione – viene usata la versione inclusa.",
+    upd_none: "Tutto è aggiornato.",
+    upd_row: "{name} v{version} disponibile",
+    upd_download: "Scarica",
+    upd_downloading: "Download degli aggiornamenti …",
+    upd_done: "{count} aggiornamento/i scaricato/i – installali dalle schede.",
+    upd_failed: "Download non riuscito: {err}",
+    upd_toolbox_row: "Toolbox v{version} disponibile",
+    upd_toolbox_install: "Aggiorna ora",
+    upd_toolbox_title: "Aggiornare la toolbox",
+    upd_toolbox_body: "La toolbox si chiuderà e l'aggiornamento verrà installato. Poi riavviala come al solito.",
+
 };
 
 #[cfg(test)]

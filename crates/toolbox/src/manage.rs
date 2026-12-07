@@ -39,7 +39,9 @@ pub fn installer_stem(spec: &ToolSpec) -> &str {
 
 /// Directories searched for bundled installers, in priority order.
 pub fn bundle_dirs(launcher_dir: &Path) -> Vec<PathBuf> {
-    let dirs = vec![launcher_dir.join("installers")];
+    // The download cache comes first: verified online installers are newer
+    // than the ones bundled at toolbox build time.
+    let dirs = vec![crate::update::cache_dir(), launcher_dir.join("installers")];
     // Dev builds: workspace root `installer\` next to `crates\`.
     #[cfg(debug_assertions)]
     let dirs = [dirs, vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../installer"))]].concat();

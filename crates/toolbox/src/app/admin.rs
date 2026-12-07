@@ -125,6 +125,7 @@ impl ToolboxApp {
         let t = self.tr();
         let mut logout = false;
         let mut action = None;
+        let mut upd_action = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             centered_column(ui, 860.0, |ui| {
                 ui.horizontal(|ui| {
@@ -140,6 +141,8 @@ impl ToolboxApp {
                     });
                 });
                 ui.add_space(14.0);
+
+                upd_action = self.update_card(ui);
 
                 let cols = if ui.available_width() > 620.0 { 2 } else { 1 };
                 let gap = 12.0;
@@ -178,7 +181,14 @@ impl ToolboxApp {
                 CardAction::UninstallAsk => self.uninstall_pending = Some(spec),
             }
         }
+        match upd_action {
+            Some(UpdAction::Check) => self.start_update_check(),
+            Some(UpdAction::DownloadAll) => self.start_update_download(),
+            Some(UpdAction::SelfUpdateAsk) => self.self_update_confirm = true,
+            None => {}
+        }
         self.uninstall_modal(ui);
+        self.self_update_modal(ui);
         if logout {
             settings::log("supporter logout");
             self.go(Screen::Home);
@@ -222,6 +232,131 @@ impl ToolboxApp {
             self.uninstall_pending = None;
         }
     }
+
+    /// The online update card at the top of the supporter area: manual
+    /// check button, results, downloads. Everything degrades gracefully
+    /// when offline — the bundled installers remain the fallback.
+    fn update_card(&mut self, ui: &mut egui::Ui) -> Option<UpdAction> {
+        let t = self.tr();
+        let mut action = None;
+        theme::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::CLOUD_ARROW_DOWN).size(20.0).color(theme::ACCENT));
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        let busy = self.update_check.is_some() || self.update_dl.is_some() || self.self_update_dl.is_some();
+                        if ui
+                            .add_enabled(!busy, egui::Button::new(theme::label(icon::CLOUD_ARROW_DOWN, t.upd_check, false)))
+                            .clicked()
+                        {
+                            action = Some(UpdAction::Check);
+                        }
+                        if self.update_check.is_some() {
+                            ui.spinner();
+                            ui.label(RichText::new(t.upd_checking).weak());
+                        } else if self.update_dl.is_some() || self.self_update_dl.is_some() {
+                            ui.spinner();
+                            ui.label(RichText::new(t.upd_downloading).weak());
+                        } else {
+                            match &self.update_result {
+                                None => {}
+                                Some(Err(_)) => {
+                                    ui.label(RichText::new(format!("{}  {}", icon::WIFI_SLASH, t.upd_offline)).weak().color(theme::WARN));
+                                }
+                                Some(Ok(summary)) if summary.outdated.is_empty() && summary.toolbox.is_none() => {
+                                    ui.label(RichText::new(format!("{}  {}", icon::CHECK_CIRCLE, t.upd_none)).color(theme::OK));
+                                }
+                                Some(Ok(_)) => {}
+                            }
+                        }
+                    });
+                    if let Some(Ok(summary)) = &self.update_result {
+                        for app in &summary.outdated {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(icon::ARROW_CLOCKWISE).color(theme::ACCENT));
+                                let name = crate::launcher::SUPPORTER_TOOLS
+                                    .iter()
+                                    .find(|s| s.id == app.id)
+                                    .map(|s| s.name)
+                                    .unwrap_or(app.id.as_str());
+                                ui.label(RichText::new(fmt(t.upd_row, &[("name", &name), ("version", &app.version)])));
+                            });
+                        }
+                        if !summary.outdated.is_empty()
+                            && self.update_dl.is_none()
+                            && ui
+                                .add(theme::primary(theme::label(icon::DOWNLOAD_SIMPLE, t.upd_download, false)))
+                                .clicked()
+                        {
+                            action = Some(UpdAction::DownloadAll);
+                        }
+                        if let Some(toolbox) = &summary.toolbox {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}  {}",
+                                        icon::WARNING,
+                                        fmt(t.upd_toolbox_row, &[("version", &toolbox.version)])
+                                    ))
+                                    .color(theme::WARN),
+                                );
+                                if self.self_update_dl.is_none()
+                                    && ui
+                                        .add(theme::primary(theme::label(icon::ROCKET_LAUNCH, t.upd_toolbox_install, false)))
+                                        .clicked()
+                                {
+                                    action = Some(UpdAction::SelfUpdateAsk);
+                                }
+                            });
+                        }
+                    }
+                });
+            });
+        });
+        ui.add_space(12.0);
+        action
+    }
+
+    /// Confirmation modal for the toolbox self-update: the app closes and
+    /// Inno installs the newer version silently.
+    fn self_update_modal(&mut self, ui: &mut egui::Ui) {
+        if !self.self_update_confirm {
+            return;
+        }
+        let t = self.tr();
+        let mut close = false;
+        let mut confirm = false;
+        egui::Modal::new(egui::Id::new("self_update_modal")).show(ui.ctx(), |ui| {
+            ui.set_width(400.0);
+            ui.label(RichText::new(t.upd_toolbox_title).size(17.0).strong());
+            ui.add_space(6.0);
+            ui.label(RichText::new(t.upd_toolbox_body).weak());
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary(t.upd_toolbox_install)).clicked() {
+                    confirm = true;
+                }
+                if ui.button(t.cancel).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if confirm {
+            self.self_update_confirm = false;
+            self.start_self_update();
+        } else if close {
+            self.self_update_confirm = false;
+            settings::log("self-update cancelled");
+        }
+    }
+}
+
+/// What the user asked the update card to do.
+pub(super) enum UpdAction {
+    Check,
+    DownloadAll,
+    SelfUpdateAsk,
 }
 
 /// What the user asked a card to do.

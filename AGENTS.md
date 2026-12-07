@@ -130,6 +130,26 @@ installer.iss), dev builds next to the toolbox exe in `target\`. DevBuild
 origin intentionally counts as NOT installed so the install flow stays
 testable on the dev machine.
 
+## Online updates (crates/toolbox/src/update.rs)
+
+Manual check only (button in the supporter area), no background polling.
+`update.json` comes from the latest GitHub release
+(`releases/latest/download/update.json`, written by `release.cmd` via
+`tools/make_manifest.ps1`). Every downloaded installer is SHA256-verified
+against the manifest **before** it is renamed into the cache dir
+`%LOCALAPPDATA%\hema\installers` — `.part` files never match the scanner
+pattern, so `manage::scan_bundles` can trust everything in that dir, and
+the existing install/update flow picks verified downloads up unchanged
+(the cache dir is the first entry of `manage::bundle_dirs`). When
+`HEMA_SIGN_THUMBPRINT` is set at build time, Authenticode is verified on
+top. Toolbox self-update: downloads its own newer installer, then starts
+it `/SILENT /CLOSEAPPLICATIONS` and exits — Inno handles the rest.
+Testing: `HEMA_UPDATE_URL` overrides the manifest URL; the unit tests
+serve a fixture manifest + dummy installer from a local TCP listener
+(end-to-end through PowerShell's Invoke-WebRequest). Publishing a release:
+tag `vX.Y.Z` on GitHub, attach all `installer\hema_*-Setup-*.exe` plus
+`installer\update.json`.
+
 Inno gotchas: `%LOCALAPPDATA%` does not expand in bash — use the full path
 `C:/Users/<you>/AppData/Local/Programs/Inno Setup 6/ISCC.exe`. Compile takes
 ~2 s per tool, ~12 s for the toolbox. NEVER write installer.iss or .ps1 files
