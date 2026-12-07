@@ -26,6 +26,11 @@ OutputBaseFilename=hema_toolbox-Setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+; release.cmd defines SIGN when a certificate is configured (see sign.cmd).
+#ifdef SIGN
+SignTool=hema
+SignedUninstaller=yes
+#endif
 UninstallDisplayIcon={app}\{#AppExeName}
 ; Running tools are detected via their exe files and closed/restarted.
 CloseApplications=yes

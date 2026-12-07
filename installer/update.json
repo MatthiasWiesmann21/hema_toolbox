@@ -1,0 +1,48 @@
+{
+    "schema":  1,
+    "generated":  "2026-12-07T19:30:01Z",
+    "apps":  [
+                 {
+                     "id":  "hema_log_collector",
+                     "version":  "0.1.0",
+                     "file":  "hema_log_collector-Setup-0.1.0.exe",
+                     "size":  5939440,
+                     "sha256":  "23aa83197bbc421e8a6b604457dfeeeb2e8d3276a0fb088abe7676391b1d8b27"
+                 },
+                 {
+                     "id":  "hema_m365_toolkit",
+                     "version":  "0.1.0",
+                     "file":  "hema_m365_toolkit-Setup-0.1.0.exe",
+                     "size":  5958376,
+                     "sha256":  "284fbb63d184f78be0e4b429ed6d542398a489b8e3fef2024d2a015970137694"
+                 },
+                 {
+                     "id":  "hema_network_system",
+                     "version":  "0.1.0",
+                     "file":  "hema_network_system-Setup-0.1.0.exe",
+                     "size":  5946336,
+                     "sha256":  "186a649b40f67bf017192684e52da0785de9b7d1c68dc193d7730837085de4bc"
+                 },
+                 {
+                     "id":  "hema_script_center",
+                     "version":  "0.1.0",
+                     "file":  "hema_script_center-Setup-0.1.0.exe",
+                     "size":  6025992,
+                     "sha256":  "9f0b951c5063dc4aa388d806c0e33379ec12243597f1ee3f359c659442efd731"
+                 },
+                 {
+                     "id":  "hema_toolbox",
+                     "version":  "0.1.0",
+                     "file":  "hema_toolbox-Setup-0.1.0.exe",
+                     "size":  53117280,
+                     "sha256":  "f9f44828f89822c14e7fcc94b86177d1a130d020880942a5e20094dfeac0f5ca"
+                 },
+                 {
+                     "id":  "hema_wifi_analyzer",
+                     "version":  "0.1.0",
+                     "file":  "hema_wifi_analyzer-Setup-0.1.0.exe",
+                     "size":  5961152,
+                     "sha256":  "13a0fd8f61b8fe7522bea94b62eee6394bc0f9c8448798e31b88f157ad15f814"
+                 }
+             ]
+}

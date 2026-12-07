@@ -39,12 +39,10 @@ pub fn installer_stem(spec: &ToolSpec) -> &str {
 
 /// Directories searched for bundled installers, in priority order.
 pub fn bundle_dirs(launcher_dir: &Path) -> Vec<PathBuf> {
-    let mut dirs = vec![launcher_dir.join("installers")];
+    let dirs = vec![launcher_dir.join("installers")];
+    // Dev builds: workspace root `installer\` next to `crates\`.
     #[cfg(debug_assertions)]
-    {
-        // Dev builds: workspace root `installer\` next to `crates\`.
-        dirs.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../installer")));
-    }
+    let dirs = [dirs, vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../installer"))]].concat();
     dirs
 }
 

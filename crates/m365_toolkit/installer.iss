@@ -25,6 +25,11 @@ OutputBaseFilename=hema_m365_toolkit-Setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+; release.cmd defines SIGN when a certificate is configured (see sign.cmd).
+#ifdef SIGN
+SignTool=hema
+SignedUninstaller=yes
+#endif
 UninstallDisplayIcon={app}\{#AppExeName}
 CloseApplications=yes
 ShowLanguageDialog=yes

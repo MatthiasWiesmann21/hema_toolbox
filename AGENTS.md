@@ -86,6 +86,21 @@ Tool gotchas:
   `SetCursorPos` — then clicks land exactly (the earlier drift was DPI
   scaling). Focus the window with `[Microsoft.VisualBasic.Interaction]::AppActivate(pid)`.
 
+## Release (one command)
+
+`release.cmd` = tests, clippy `-D warnings`, debug + release build, sign the
+exes, every `crates\*\installer.iss`, `stage_bundle.cmd`, toolbox installer,
+`installer\update.json` (`tools\make_manifest.ps1`: newest installer per app
++ SHA256). It refuses to start while hema exes run. Signing via `sign.cmd`
+only when `HEMA_SIGN_THUMBPRINT` (CurrentUser\My) or `HEMA_SIGN_PFX`
+(+ `HEMA_SIGN_PFX_PASSWORD`) is set; Inno gets `/DSIGN /Shema=...` and signs
+installer + uninstaller (`#ifdef SIGN` block in every installer.iss).
+Batch gotcha: never expand `%ProgramFiles(x86)%` inside `( )` blocks — the
+`)` closes the block; sign.cmd uses gotos + delayed expansion for that.
+Test cert: `New-SelfSignedCertificate -Type CodeSigningCert` puts a copy
+into CurrentUser\CA as well — remove both. Self-signed does not help
+SmartScreen. CI (`.github/workflows/ci.yml`): test + clippy on push.
+
 ## Installer
 
 ```cmd
