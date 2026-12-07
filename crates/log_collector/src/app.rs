@@ -28,6 +28,7 @@ pub struct LogApp {
     preview: Option<(String, String)>,
     export_job: Option<Job<Result<PathBuf, String>>>,
     notice: Option<(Color32, String)>,
+    redact_on: bool,
 }
 
 impl LogApp {
@@ -43,6 +44,7 @@ impl LogApp {
             preview: None,
             export_job: None,
             notice: None,
+            redact_on: true,
         }
     }
 
@@ -112,6 +114,8 @@ impl LogApp {
         let mut m = format!("hema Log-Sammler v{}\n\n", env!("CARGO_PKG_VERSION"));
         m.push_str(&format!("{}: {}\n", t.m_created, hema_ui::time::format_local(hema_ui::time::now_unix())));
         m.push_str(&format!("{}: {}\n", t.m_device, collect::computer_name()));
+        let redact_state = if self.redact_on { t.m_on } else { t.m_off };
+        m.push_str(&format!("{}: {}\n", t.m_redact, redact_state));
         m.push_str(&format!("{}: {}\n\n{}:\n", t.m_user, std::env::var("USERNAME").unwrap_or_default(), t.m_contents));
         for i in self.items.iter().filter(|i| i.selected) {
             let cut = if i.truncated { format!(" ({})", t.truncated) } else { String::new() };
@@ -134,14 +138,19 @@ impl LogApp {
         };
         let items = self.items.clone();
         let manifest = self.manifest();
-        self.shell.log(&format!("export: {}", dest.display()));
+        let redact = self.redact_on;
+        self.shell.log(&format!("export: {} (redact {redact})", dest.display()));
         self.export_job = Some(Job::spawn(move || {
-            collect::export_zip(&items, &stage, &manifest, &dest).map(|()| dest).map_err(|e| format!("{e:#}"))
+            collect::export_zip(&items, &stage, &manifest, &dest, redact).map(|()| dest).map_err(|e| format!("{e:#}"))
         }));
     }
 
     fn show_preview(&mut self, item: &Item) {
-        let text = std::fs::read(&item.path).map(|b| hema_ui::process::decode_console(&b)).unwrap_or_default();
+        let mut text = std::fs::read(&item.path).map(|b| hema_ui::process::decode_console(&b)).unwrap_or_default();
+        if self.redact_on {
+            let (user, computer) = (std::env::var("USERNAME").unwrap_or_default(), collect::computer_name());
+            text = crate::redact::redact(&text, &user, &computer);
+        }
         let total = text.lines().count();
         let mut shown: String = text.lines().take(PREVIEW_LINES).collect::<Vec<_>>().join("\n");
         if total > PREVIEW_LINES {
@@ -253,6 +262,8 @@ impl LogApp {
                 if ui.add_enabled(!running && count > 0, zip).clicked() {
                     self.export();
                 }
+                ui.add_space(8.0);
+                ui.checkbox(&mut self.redact_on, t.redact).on_hover_text(t.redact_tip);
                 if ui.button(theme::label(icon::FOLDER_OPEN, t.open_folder, false)).clicked()
                     && let Some(stage) = &self.stage
                 {
@@ -269,7 +280,12 @@ impl LogApp {
         }
         if let Some((name, text)) = &self.preview {
             ui.add_space(10.0);
-            ui.label(RichText::new(fmt(t.preview_title, &[("name", name)])).strong());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(fmt(t.preview_title, &[("name", name)])).strong());
+                if self.redact_on {
+                    ui.label(RichText::new(format!("({})", t.redact_preview_note)).small().weak());
+                }
+            });
             shell::console(ui, "preview", text, 320.0, s);
         }
     }

@@ -184,18 +184,27 @@ pub fn hema_logs(appdata: &Path, stage: &Path) -> Result<Vec<Item>> {
 }
 
 /// Copies the selected items into a fresh package folder and zips it with
-/// PowerShell's Compress-Archive (no zip dependency in the app).
-pub fn export_zip(items: &[Item], stage: &Path, manifest: &str, dest: &Path) -> Result<()> {
+/// PowerShell's Compress-Archive (no zip dependency in the app). With
+/// `redact`, personal data in the file contents is masked best-effort.
+pub fn export_zip(items: &[Item], stage: &Path, manifest: &str, dest: &Path, redact: bool) -> Result<()> {
     let pkg = stage.join("_package");
     let _ = std::fs::remove_dir_all(&pkg);
     std::fs::create_dir_all(&pkg)?;
+    let (user, computer) = (std::env::var("USERNAME").unwrap_or_default(), computer_name());
     for item in items.iter().filter(|i| i.selected) {
         let target = pkg.join(&item.rel);
         if let Some(dir) = target.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::copy(&item.path, &target).with_context(|| item.rel.clone())?;
+        if redact {
+            let bytes = std::fs::read(&item.path).with_context(|| item.rel.clone())?;
+            std::fs::write(&target, crate::redact::redact_bytes(&bytes, &user, &computer)).with_context(|| item.rel.clone())?;
+        } else {
+            std::fs::copy(&item.path, &target).with_context(|| item.rel.clone())?;
+        }
     }
+    // The manifest itself carries the user and computer name.
+    let manifest = if redact { crate::redact::redact(manifest, &user, &computer) } else { manifest.to_string() };
     std::fs::write(pkg.join("manifest.txt"), manifest)?;
     let script = format!(
         "Compress-Archive -Path {} -DestinationPath {} -CompressionLevel Optimal -Force",
@@ -253,7 +262,7 @@ mod tests {
         let mut b = write_capped(Source::Disks, &stage, "disks.txt", b"disks").unwrap();
         b.selected = false;
         let dest = t.path().join("pkg.zip");
-        export_zip(&[a, b], &stage, "manifest", &dest).unwrap();
+        export_zip(&[a, b], &stage, "manifest", &dest, false).unwrap();
         let listing = hema_ui::cmd::powershell(&format!(
             "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead({}).Entries | ForEach-Object FullName",
             hema_ui::cmd::ps_quote(&dest.to_string_lossy())
@@ -262,6 +271,24 @@ mod tests {
         .stdout;
         assert!(listing.contains("network.txt") && listing.contains("manifest.txt"), "{listing}");
         assert!(!listing.contains("disks.txt"), "deselected item must not be exported");
+    }
+
+    #[test]
+    fn export_redacts_personal_data() {
+        let t = tempfile::tempdir().unwrap();
+        let stage = t.path().join("stage");
+        let secret = std::env::var("USERNAME").unwrap_or_else(|_| "nobody".into());
+        let a = write_capped(Source::Network, &stage, "network.txt", format!("user {secret} dns 8.8.8.8 mac 3C-EF-A5-B5-55-17 lan 192.168.1.5").as_bytes()).unwrap();
+        let dest = t.path().join("pkg.zip");
+        export_zip(&[a], &stage, "manifest", &dest, true).unwrap();
+        let read = format!(
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::OpenRead({}); $e=$z.GetEntry('network.txt'); $r=New-Object IO.StreamReader($e.Open()); $r.ReadToEnd(); $r.Close(); $z.Dispose()",
+            hema_ui::cmd::ps_quote(&dest.to_string_lossy())
+        );
+        let content = hema_ui::cmd::powershell(&read).unwrap().stdout;
+        assert!(!content.contains(&secret), "username leaked: {content}");
+        assert!(!content.contains("8.8.8.8") && !content.contains("3C-EF-A5"), "{content}");
+        assert!(content.contains("192.168.1.5"), "private ip must stay: {content}");
     }
 
     #[test]

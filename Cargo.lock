@@ -1578,6 +1578,9 @@ dependencies = [
  "egui-phosphor",
  "hema_ui",
  "rfd",
+ "serde",
+ "serde_json",
+ "tempfile",
  "winresource",
 ]
 

@@ -3,6 +3,7 @@
 use crate::actions::{self, Action, DnsTemplate};
 use crate::i18n::{self, fmt, Tr};
 use crate::netinfo::{self, Adapter, Inventory};
+use crate::trace::{self, Hop};
 use eframe::egui::{self, Color32, RichText};
 use egui_phosphor::regular as icon;
 use hema_ui::jobs::{self, Job};
@@ -14,6 +15,7 @@ enum Page {
     Network,
     System,
     Actions,
+    Diag,
 }
 
 enum Running {
@@ -35,6 +37,10 @@ pub struct NetSysApp {
     dns_template: usize,
     dns_primary: String,
     dns_secondary: String,
+    // traceroute state
+    trace_target: String,
+    trace_rx: Option<std::sync::mpsc::Receiver<String>>,
+    trace_lines: Vec<String>,
 }
 
 const TMPL_AUTOMATIC: usize = 0;
@@ -57,6 +63,9 @@ impl NetSysApp {
             dns_template: TMPL_AUTOMATIC,
             dns_primary: String::new(),
             dns_secondary: String::new(),
+            trace_target: "8.8.8.8".to_string(),
+            trace_rx: None,
+            trace_lines: Vec::new(),
         }
     }
 
@@ -90,6 +99,25 @@ impl NetSysApp {
             self.run_job = None;
             self.inventory = None; // addresses may have changed
         }
+        // Drain streamed traceroute lines; the channel closing = process done.
+        if let Some(rx) = &self.trace_rx {
+            let mut disconnected = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(line) => self.trace_lines.push(line),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+            if disconnected {
+                self.trace_rx = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
+        }
         if self.inventory.is_none() && self.inventory_job.is_none() {
             self.inventory_job = Some(Job::spawn(|| netinfo::read().map_err(|e| e.to_string())));
         }
@@ -110,6 +138,7 @@ impl NetSysApp {
                 (Page::Network, icon::NETWORK, t.nav_network),
                 (Page::System, icon::DESKTOP, t.nav_system),
                 (Page::Actions, icon::WRENCH, t.nav_actions),
+                (Page::Diag, icon::SIGNPOST, t.nav_diag),
             ] {
                 if shell::nav_item(ui, glyph, title, self.page == page) {
                     self.page = page;
@@ -420,6 +449,80 @@ impl NetSysApp {
         });
     }
 
+    // ---------------------------------------------------------- diagnose
+
+    fn diag_page(&mut self, ui: &mut egui::Ui) {
+        let t = self.tr();
+        let s = self.shell.s();
+        let running = self.trace_rx.is_some();
+        theme::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            shell::section(ui, icon::SIGNPOST, t.nav_diag);
+            ui.label(RichText::new(t.trace_hint).weak());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let valid = trace::valid_target(self.trace_target.trim());
+                let edit = egui::TextEdit::singleline(&mut self.trace_target)
+                    .id(egui::Id::new("trace_target"))
+                    .desired_width(220.0)
+                    .hint_text("8.8.8.8");
+                ui.add_enabled(!running, edit);
+                let label = if running { t.trace_running } else { t.trace_start };
+                if ui.add_enabled(!running && valid, theme::primary(theme::label(icon::PLAY, label, false))).clicked() {
+                    match trace::stream(self.trace_target.trim()) {
+                        Ok(rx) => {
+                            self.shell.log(&format!("traceroute started: {}", self.trace_target.trim()));
+                            self.trace_lines.clear();
+                            self.trace_rx = Some(rx);
+                        }
+                        Err(e) => self.shell.log(&format!("traceroute failed to start: {e:#}")),
+                    }
+                }
+                if running {
+                    ui.spinner();
+                }
+            });
+            if !trace::valid_target(self.trace_target.trim()) {
+                ui.label(RichText::new(t.trace_invalid).small().color(theme::ERROR));
+            }
+        });
+        if self.trace_lines.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        let hops: Vec<Hop> = self.trace_lines.iter().filter_map(|l| trace::parse_hop(l)).collect();
+        if !hops.is_empty() {
+            theme::card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let max_ms = hops.iter().filter_map(|h| h.avg_ms()).max().unwrap_or(1).max(1) as f32;
+                egui::Grid::new("hops").num_columns(4).spacing([16.0, 5.0]).striped(true).show(ui, |ui| {
+                    ui.label(RichText::new(t.trace_hop).weak().small());
+                    ui.label(RichText::new("ms").weak().small());
+                    ui.label("");
+                    ui.label(RichText::new(t.trace_host).weak().small());
+                    ui.end_row();
+                    for hop in &hops {
+                        ui.label(RichText::new(hop.number.to_string()).monospace());
+                        match hop.avg_ms() {
+                            Some(ms) => ui.label(RichText::new(ms.to_string()).monospace()),
+                            None => ui.label(RichText::new("·").weak()),
+                        };
+                        if hop.timed_out() {
+                            ui.label(RichText::new(format!("{}  {}", icon::WARNING, t.trace_timeout)).small().color(theme::WARN));
+                        } else {
+                            let frac = hop.avg_ms().unwrap_or(0) as f32 / max_ms;
+                            ui.add(egui::ProgressBar::new(frac.max(0.02)).desired_width((ui.available_width() - 60.0).max(50.0)).desired_height(10.0));
+                        }
+                        ui.label(RichText::new(&hop.target).small().monospace());
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.add_space(10.0);
+        }
+        shell::console(ui, "trace_out", &self.trace_lines.join("\n"), 220.0, s);
+    }
+
     fn make_template(&self) -> DnsTemplate {
         match self.dns_template {
             TMPL_CLOUDFLARE => DnsTemplate::Cloudflare,
@@ -483,6 +586,7 @@ impl eframe::App for NetSysApp {
                 Page::Network => self.network_page(ui),
                 Page::System => self.system_page(ui),
                 Page::Actions => self.actions_page(ui),
+                Page::Diag => self.diag_page(ui),
             });
         });
         if let Some((running, confirm)) = &self.pending {

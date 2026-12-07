@@ -2,6 +2,7 @@ pub mod actions;
 pub mod app;
 pub mod i18n;
 pub mod netinfo;
+pub mod trace;
 
 use hema_ui::shell::AppInfo;
 

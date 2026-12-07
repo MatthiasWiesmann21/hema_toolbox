@@ -5,6 +5,7 @@ use crate::advice::{self, Finding, Level};
 use crate::i18n::{self, fmt, Tr};
 use crate::netsh::{self, Band, Bss, Interface, Scan, Status};
 use crate::ping::{self, PingResult, QuickTests};
+use crate::survey::{self, Point};
 use eframe::egui::{self, Color32, RichText, Stroke};
 use egui_phosphor::regular as icon;
 use hema_ui::jobs::{self, Job};
@@ -23,6 +24,7 @@ enum Page {
     Connection,
     Environment,
     Tests,
+    Survey,
 }
 
 pub struct WifiApp {
@@ -40,10 +42,16 @@ pub struct WifiApp {
     tests: Option<QuickTests>,
     tests_job: Option<Job<QuickTests>>,
     notice: Option<(Color32, String)>,
+    // walk-around survey
+    points: Vec<Point>,
+    point_name: String,
+    survey_job: Option<Job<Result<Point, String>>>,
+    survey_tick: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl WifiApp {
     pub fn new(shell: Shell) -> Self {
+        let saved_points = shell.data_dir().map(|d| survey::load(&d.join("surveys.json"))).unwrap_or_default();
         Self {
             shell,
             page: Page::Connection,
@@ -58,6 +66,10 @@ impl WifiApp {
             tests: None,
             tests_job: None,
             notice: None,
+            points: saved_points,
+            point_name: String::new(),
+            survey_job: None,
+            survey_tick: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -101,6 +113,23 @@ impl WifiApp {
         if let Some(t) = jobs::take(&mut self.tests_job, ctx) {
             self.tests = Some(t);
         }
+        if let Some(r) = jobs::take(&mut self.survey_job, ctx) {
+            let t = self.tr();
+            match r {
+                Ok(mut point) => {
+                    point.name = self.point_name.trim().to_string();
+                    self.shell.log(&format!("survey point measured: {} ({}%)", point.name, point.signal_avg));
+                    self.points.push(point);
+                    self.persist_points();
+                    self.point_name.clear();
+                }
+                Err(e) => self.notice = Some((theme::ERROR, fmt(t.survey_failed, &[("err", &e)]))),
+            }
+        }
+        // Progress of a running measurement.
+        if self.survey_job.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
 
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
             return;
@@ -124,7 +153,7 @@ impl WifiApp {
         match self.page {
             Page::Connection => ctx.request_repaint_after(STATUS_EVERY),
             Page::Environment => ctx.request_repaint_after(SCAN_EVERY),
-            Page::Tests => {}
+            Page::Tests | Page::Survey => {}
         }
     }
 
@@ -149,6 +178,7 @@ impl WifiApp {
                 (Page::Connection, icon::WIFI_HIGH, t.nav_connection),
                 (Page::Environment, icon::BROADCAST, t.nav_environment),
                 (Page::Tests, icon::PULSE, t.nav_tests),
+                (Page::Survey, icon::MAP_TRIFOLD, t.nav_survey),
             ] {
                 if shell::nav_item(ui, glyph, title, self.page == page) {
                     self.page = page;
@@ -457,8 +487,125 @@ impl eframe::App for WifiApp {
                 Page::Connection => self.connection_page(ui),
                 Page::Environment => self.environment_page(ui),
                 Page::Tests => self.tests_page(ui),
+                Page::Survey => self.survey_page(ui),
             });
         });
+    }
+}
+
+impl WifiApp {
+    // ------------------------------------------------------------- survey
+
+    fn persist_points(&self) {
+        if let Some(dir) = self.shell.data_dir()
+            && let Err(e) = survey::save(&dir.join("surveys.json"), &self.points)
+        {
+            self.shell.log(&format!("survey save failed: {e:#}"));
+        }
+    }
+
+    fn survey_page(&mut self, ui: &mut egui::Ui) {
+        let t = self.tr();
+        let measuring = self.survey_job.is_some();
+        theme::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            shell::section(ui, icon::MAP_TRIFOLD, t.survey_title);
+            ui.label(RichText::new(t.survey_hint).weak());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let name_ok = !self.point_name.trim().is_empty();
+                ui.add_enabled(!measuring, egui::TextEdit::singleline(&mut self.point_name).id(egui::Id::new("survey_name")).desired_width(200.0).hint_text(t.survey_name));
+                let label = if measuring {
+                    fmt(t.survey_measuring, &[("n", &self.survey_tick.load(std::sync::atomic::Ordering::SeqCst))])
+                } else {
+                    t.survey_measure.to_string()
+                };
+                if ui.add_enabled(!measuring && name_ok, theme::primary(theme::label(icon::RULER, &label, false))).clicked() {
+                    let tick = std::sync::Arc::clone(&self.survey_tick);
+                    tick.store(0, std::sync::atomic::Ordering::SeqCst);
+                    self.survey_job = Some(Job::spawn(move || survey::measure(|n| tick.store(n, std::sync::atomic::Ordering::SeqCst))));
+                }
+                if measuring {
+                    ui.spinner();
+                }
+                if self.connected().is_none() {
+                    ui.label(RichText::new(t.no_connection).small().color(theme::WARN));
+                }
+            });
+        });
+        if self.points.is_empty() {
+            ui.add_space(8.0);
+            ui.label(RichText::new(t.survey_empty).weak());
+            return;
+        }
+        ui.add_space(10.0);
+        let weakest = self.points.iter().map(|p| p.signal_avg).min().unwrap_or(0);
+        let mut delete: Option<usize> = None;
+        theme::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, point) in self.points.iter().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&point.name).size(15.0).strong());
+                    ui.label(RichText::new(hema_ui::time::format_local(point.at_unix)).small().weak());
+                    if point.signal_avg == weakest {
+                        theme::pill(ui, t.survey_weakest, theme::ERROR.gamma_multiply(0.15), theme::ERROR);
+                    }
+                    let roaming = i > 0 && self.points[i - 1].bssid.is_some() && point.bssid.is_some() && point.bssid != self.points[i - 1].bssid;
+                    if roaming {
+                        theme::pill(ui, t.survey_roaming, theme::WARN.gamma_multiply(0.15), theme::WARN);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(t.survey_delete).clicked() {
+                            delete = Some(i);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let (color, glyph) = signal_style(Some(point.signal_avg));
+                    ui.label(RichText::new(glyph).color(color));
+                    let bar_color = color;
+                    ui.add(egui::ProgressBar::new(point.signal_avg as f32 / 100.0).desired_width(160.0).fill(bar_color));
+                    ui.label(RichText::new(format!("{} %", point.signal_avg)).monospace());
+                    ui.label(RichText::new(fmt(t.hist_minmax, &[("min", &point.signal_min), ("max", &point.signal_max)])).small().weak());
+                });
+                ui.horizontal(|ui| {
+                    let ping = point.gw_ping_ms.map(|m| format!("{m} ms")).unwrap_or("–".into());
+                    ui.label(RichText::new(format!("{}: {}", t.survey_ping, ping)).small());
+                    ui.label(RichText::new(format!("{} · {} {}",
+                        point.band.clone().unwrap_or_default(),
+                        point.channel.map(|c| format!("ch {c}")).unwrap_or_default(),
+                        point.bssid.clone().unwrap_or_default())).small().weak());
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(theme::label(icon::FILE_CSV, t.survey_export, false)).clicked() {
+                    self.export_survey();
+                }
+                if ui.button(t.survey_clear).clicked() {
+                    self.points.clear();
+                    self.persist_points();
+                }
+            });
+        });
+        if let Some(i) = delete {
+            self.points.remove(i);
+            self.persist_points();
+        }
+    }
+
+    fn export_survey(&self) {
+        let Some(dest) = rfd::FileDialog::new().set_file_name("hema-wlan-rundgang.csv").add_filter("CSV", &["csv"]).save_file() else {
+            return;
+        };
+        match std::fs::write(&dest, format!("{}{}", char::from_u32(0xfeff).unwrap_or_default(), survey::export_csv(&self.points))) {
+            Ok(()) => self.shell.log(&format!("survey exported: {}", dest.display())),
+            Err(e) => self.shell.log(&format!("survey export failed: {e:#}")),
+        }
     }
 }
 

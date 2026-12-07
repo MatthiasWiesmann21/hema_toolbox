@@ -1,6 +1,7 @@
 pub mod app;
 pub mod collect;
 pub mod i18n;
+pub mod redact;
 
 use hema_ui::shell::AppInfo;
 

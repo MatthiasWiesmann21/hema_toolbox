@@ -1,0 +1,13 @@
+
+Routenverfolgung zu 8.8.8.8 ber maximal 8 Hops
+
+  1     3 ms     2 ms     2 ms  192.168.1.1 
+  2     8 ms     6 ms    16 ms  178.194.204.1 
+  3     *        *        *     Zeitberschreitung der Anforderung.
+  4     6 ms     6 ms     7 ms  193.134.95.206 
+  5     8 ms     8 ms     7 ms  138.187.129.75 
+  6     9 ms     7 ms     7 ms  142.251.204.72 
+  7    10 ms    17 ms    12 ms  142.251.76.45 
+  8     9 ms     7 ms     7 ms  192.179.74.57 
+
+Ablaufverfolgung beendet.
