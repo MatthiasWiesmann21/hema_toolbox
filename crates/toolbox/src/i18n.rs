@@ -147,6 +147,8 @@ pub struct Tr {
     pub pro_m365_desc: &'static str,
     pub pro_network: &'static str,
     pub pro_network_desc: &'static str,
+    pub pro_printer: &'static str,
+    pub pro_printer_desc: &'static str,
     pub pro_logs: &'static str,
     pub pro_logs_desc: &'static str,
 }
@@ -273,6 +275,8 @@ pub const DE: Tr = Tr {
     pro_m365_desc: "Outlook, Teams und Microsoft 365 diagnostizieren und reparieren.",
     pro_network: "Netzwerk & System",
     pro_network_desc: "Netzwerkeinstellungen prüfen und anpassen.",
+    pro_printer: "Drucker-Toolkit",
+    pro_printer_desc: "Drucker, Warteschlangen und Spooler reparieren.",
     pro_logs: "Log-Sammler",
     pro_logs_desc: "System- und Anwendungsprotokolle für den Support sammeln.",
 };
@@ -399,6 +403,8 @@ pub const EN: Tr = Tr {
     pro_m365_desc: "Diagnose and repair Outlook, Teams and Microsoft 365.",
     pro_network: "Network & system",
     pro_network_desc: "Check and adjust network settings.",
+    pro_printer: "Printer toolkit",
+    pro_printer_desc: "Fix printers, queues and the spooler.",
     pro_logs: "Log collector",
     pro_logs_desc: "Collect system and application logs for support.",
 };
@@ -525,6 +531,8 @@ pub const FR: Tr = Tr {
     pro_m365_desc: "Diagnostiquer et réparer Outlook, Teams et Microsoft 365.",
     pro_network: "Réseau & système",
     pro_network_desc: "Vérifier et ajuster les paramètres réseau.",
+    pro_printer: "Boîte à outils imprimantes",
+    pro_printer_desc: "Réparer imprimantes, files et spouleur.",
     pro_logs: "Collecteur de journaux",
     pro_logs_desc: "Collecter les journaux système et applicatifs pour le support.",
 };
@@ -651,6 +659,8 @@ pub const ES: Tr = Tr {
     pro_m365_desc: "Diagnosticar y reparar Outlook, Teams y Microsoft 365.",
     pro_network: "Red y sistema",
     pro_network_desc: "Comprobar y ajustar la configuración de red.",
+    pro_printer: "Kit de impresoras",
+    pro_printer_desc: "Reparar impresoras, colas y spooler.",
     pro_logs: "Recopilador de registros",
     pro_logs_desc: "Recopilar registros del sistema y aplicaciones para soporte.",
 };
@@ -777,6 +787,8 @@ pub const IT: Tr = Tr {
     pro_m365_desc: "Diagnosticare e riparare Outlook, Teams e Microsoft 365.",
     pro_network: "Rete e sistema",
     pro_network_desc: "Verificare e modificare le impostazioni di rete.",
+    pro_printer: "Toolkit stampanti",
+    pro_printer_desc: "Riparare stampanti, code e spooler.",
     pro_logs: "Raccolta log",
     pro_logs_desc: "Raccogliere log di sistema e applicazioni per il supporto.",
 };

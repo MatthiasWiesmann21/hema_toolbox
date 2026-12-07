@@ -93,6 +93,16 @@ pub const NETWORK_SYSTEM: ToolSpec = ToolSpec {
     requires_admin: true,
 };
 
+pub const PRINTER_TOOLKIT: ToolSpec = ToolSpec {
+    id: "hema_printer_toolkit",
+    name: "hema Drucker-Toolkit",
+    exe_name: "hema_printer_toolkit.exe",
+    companions: &[],
+    bundle_dir: "printer_toolkit",
+    install_dir: Some("Hema Drucker-Toolkit"),
+    requires_admin: true,
+};
+
 pub const LOG_COLLECTOR: ToolSpec = ToolSpec {
     id: "hema_log_collector",
     name: "hema Log-Sammler",
@@ -105,7 +115,7 @@ pub const LOG_COLLECTOR: ToolSpec = ToolSpec {
 
 /// Supporter tools shown in the admin area. All are crates of this
 /// workspace, so dev builds sit next to the toolbox exe.
-pub const SUPPORTER_TOOLS: &[&ToolSpec] = &[&SCRIPT_CENTER, &WIFI_ANALYZER, &M365_TOOLKIT, &NETWORK_SYSTEM, &LOG_COLLECTOR];
+pub const SUPPORTER_TOOLS: &[&ToolSpec] = &[&SCRIPT_CENTER, &WIFI_ANALYZER, &M365_TOOLKIT, &NETWORK_SYSTEM, &LOG_COLLECTOR, &PRINTER_TOOLKIT];
 
 /// Where a candidate exe was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

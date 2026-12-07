@@ -1521,6 +1521,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hema_printer_toolkit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "egui-phosphor",
+ "hema_ui",
+ "tempfile",
+ "winresource",
+]
+
+[[package]]
 name = "hema_script_center"
 version = "0.1.0"
 dependencies = [
