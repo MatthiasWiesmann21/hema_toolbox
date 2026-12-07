@@ -21,6 +21,8 @@ pub struct Settings {
     pub renderer: Option<String>,
     /// Manually chosen exe per tool id (overrides auto-detection).
     pub tool_paths: BTreeMap<String, PathBuf>,
+    /// Supporter session: sign out after this many idle minutes; 0 = never.
+    pub idle_minutes: u32,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             renderer: None,
             tool_paths: BTreeMap::new(),
+            idle_minutes: hema_ui::auth::IDLE_DEFAULT_MINUTES,
         }
     }
 }

@@ -4,21 +4,22 @@
 //! leaves the area (back, Esc or sign out).
 
 use super::{centered_column, theme, Screen, ToolboxApp};
-use hema_ui::auth::{self, Gate, Login};
+use hema_ui::auth::{self, Gate, Idle, Login};
 use crate::i18n::fmt;
 use crate::i18n::Tr;
 use crate::settings;
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
-use std::time::Instant;
+use std::time::SystemTime;
 
 #[derive(Default)]
 pub(super) struct LoginState {
     password: String,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     focus_set: bool,
-    /// Kept across sessions so leaving the screen does not reset throttling.
+    /// Throttle state, persisted and shared with the other hema apps.
     gate: Gate,
+    pub(super) idle: Idle,
 }
 
 impl LoginState {
@@ -98,13 +99,14 @@ impl ToolboxApp {
             let result = self
                 .login
                 .gate
-                .try_login(hash.as_deref(), &self.login.password, Instant::now());
+                .try_login(hash.as_deref(), &self.login.password, SystemTime::now());
             self.login.password.clear();
             self.login.focus_set = false;
             settings::log(&format!("supporter login: {result:?}"));
             match result {
                 Login::Ok => {
                     self.login.error = None;
+                    self.login.idle.touch();
                     self.screen = Screen::Admin;
                     self.status = None;
                 }

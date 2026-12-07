@@ -15,6 +15,8 @@ pub struct Settings {
     pub theme: ThemeMode,
     /// Renderer that worked last time ("wgpu" or "glow"); tried first.
     pub renderer: Option<String>,
+    /// Sign out after this many idle minutes; 0 = never.
+    pub idle_minutes: u32,
 }
 
 impl Default for Settings {
@@ -24,6 +26,7 @@ impl Default for Settings {
             language: Lang::default(),
             theme: ThemeMode::default(),
             renderer: None,
+            idle_minutes: hema_ui::auth::IDLE_DEFAULT_MINUTES,
         }
     }
 }

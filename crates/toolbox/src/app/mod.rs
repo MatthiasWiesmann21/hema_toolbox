@@ -99,6 +99,18 @@ impl ToolboxApp {
         self.screen = screen;
     }
 
+    /// Ends an idle supporter session (postponed while a job runs).
+    fn idle_check(&mut self, ctx: &egui::Context) {
+        if self.screen == Screen::Admin
+            && self.login.idle.check(ctx, self.settings.idle_minutes, hema_ui::jobs::busy())
+        {
+            settings::log("supporter logout: idle timeout");
+            self.login.reset();
+            self.login.error = Some(hema_ui::strings::s(self.settings.language).idle_logged_out.into());
+            self.screen = Screen::AdminLogin;
+        }
+    }
+
     fn detect_all(&mut self) {
         let fresh: Vec<Detection> = TOOLS
             .iter()
@@ -186,7 +198,15 @@ impl ToolboxApp {
 
     fn launch(&mut self, spec: &ToolSpec, exe: &std::path::Path) -> bool {
         let t = self.tr();
-        match launcher::launch(exe) {
+        // Signed-in supporter: hand the session to the tool (one-time ticket).
+        let ticket = (self.screen == Screen::Admin && SUPPORTER_TOOLS.iter().any(|s| s.id == spec.id))
+            .then(|| hema_ui::handoff::issue(exe))
+            .and_then(|r| r.map_err(|e| settings::log(&format!("handoff failed: {e:#}"))).ok());
+        let result = match &ticket {
+            Some(id) => hema_ui::process::launch_detached_with(exe, &[hema_ui::handoff::ARG, id]),
+            None => launcher::launch(exe),
+        };
+        match result {
             Ok(pid) => {
                 settings::log(&format!("launched {} pid {pid}: {}", spec.id, exe.display()));
                 self.status = Some(fmt(t.msg_launched, &[("name", &spec.name)]));
@@ -263,6 +283,12 @@ impl ToolboxApp {
                     }
 
                     self.language_picker(ui);
+                    if self.screen == Screen::Admin
+                        && let Some(m) = hema_ui::shell::idle_picker(ui, self.settings.idle_minutes, hema_ui::strings::s(self.settings.language))
+                    {
+                        self.settings.idle_minutes = m;
+                        settings::save(&self.settings);
+                    }
                 });
             });
         });
@@ -375,6 +401,7 @@ impl eframe::App for ToolboxApp {
         let ctx = ui.ctx().clone();
         self.redetect_on_focus(&ctx);
         self.poll_manage_job(&ctx);
+        self.idle_check(&ctx);
         self.shortcuts(&ctx);
         self.header(ui);
         self.status_bar(ui);

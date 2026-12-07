@@ -13,7 +13,7 @@ use crate::settings::{self, Settings};
 use crate::tasks::{self, BuiltinTask};
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use egui_phosphor::regular as icon;
-use hema_ui::auth::{self, Gate, Login};
+use hema_ui::auth::{self, Gate, Idle, Login};
 use hema_ui::lang::picker;
 use hema_ui::theme;
 use std::collections::BTreeMap;
@@ -87,6 +87,7 @@ struct LoginState {
     focus_set: bool,
     gate: Gate,
     unlocked: bool,
+    idle: Idle,
 }
 
 impl LoginState {
@@ -124,7 +125,7 @@ impl ScriptCenterApp {
     pub fn new(settings: Settings, ctx: &egui::Context) -> Self {
         theme::install(ctx);
         theme::apply_theme(ctx, settings.theme);
-        Self {
+        let mut app = Self {
             settings,
             login: LoginState::default(),
             library: Library::system(),
@@ -143,7 +144,13 @@ impl ScriptCenterApp {
             elevated: false,
             run: None,
             allow_close: false,
+        };
+        if hema_ui::handoff::redeem_from_args() {
+            settings::log("login: handoff from toolbox");
+            app.login.unlocked = true;
+            app.rescan();
         }
+        app
     }
 
     fn tr(&self) -> &'static Tr {
@@ -211,6 +218,22 @@ impl ScriptCenterApp {
             self.save_dialog = Some(editor::SaveDialog::new(Some(after), &title, self.tr()));
         } else {
             self.proceed(after, None);
+        }
+    }
+
+    /// Idle sign-out; a running script postpones it, unsaved edits go
+    /// through the usual save dialog instead of being dropped.
+    fn idle_check(&mut self, ctx: &egui::Context) {
+        let busy = hema_ui::jobs::busy() || self.run.as_ref().is_some_and(|r| r.active.is_some());
+        if self.login.unlocked
+            && self.save_dialog.is_none()
+            && self.login.idle.check(ctx, self.settings.idle_minutes, busy)
+        {
+            settings::log("idle timeout");
+            self.request(After::Logout);
+            if !self.login.unlocked {
+                self.login.error = Some(hema_ui::strings::s(self.settings.language).idle_logged_out.into());
+            }
         }
     }
 
@@ -593,6 +616,10 @@ impl ScriptCenterApp {
                         self.settings.language = chosen;
                         settings::save(&self.settings);
                     }
+                    if let Some(m) = hema_ui::shell::idle_picker(ui, self.settings.idle_minutes, hema_ui::strings::s(self.settings.language)) {
+                        self.settings.idle_minutes = m;
+                        settings::save(&self.settings);
+                    }
                     if self.login.unlocked
                         && ui
                             .add(theme::icon_button(icon::ARROW_CLOCKWISE))
@@ -664,7 +691,7 @@ impl ScriptCenterApp {
             let result = self
                 .login
                 .gate
-                .try_login(hash.as_deref(), &self.login.password, Instant::now());
+                .try_login(hash.as_deref(), &self.login.password, std::time::SystemTime::now());
             self.login.password.clear();
             self.login.focus_set = false;
             settings::log(&format!("login: {result:?}"));
@@ -672,6 +699,7 @@ impl ScriptCenterApp {
                 Login::Ok => {
                     self.login.error = None;
                     self.login.unlocked = true;
+                    self.login.idle.touch();
                     self.rescan();
                 }
                 Login::Wrong => self.login.error = Some(t.wrong_password.into()),
@@ -1104,6 +1132,7 @@ impl eframe::App for ScriptCenterApp {
         }
         self.poll_syntax(&ctx);
         self.poll_run(&ctx);
+        self.idle_check(&ctx);
         self.header(ui);
         if !self.login.unlocked {
             egui::CentralPanel::default().show(ui, |ui| self.login_screen(ui));

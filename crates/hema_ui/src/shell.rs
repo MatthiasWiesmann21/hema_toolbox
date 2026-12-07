@@ -5,7 +5,7 @@
 //! A tool only implements its content; `run` and `Shell` do the rest, so
 //! every tool looks and behaves the same.
 
-use crate::auth::{self, Gate, Login};
+use crate::auth::{self, Gate, Idle, Login};
 use crate::lang::picker;
 use crate::strings::{self, S};
 use crate::{fmt, storage, theme, Lang, ThemeMode};
@@ -13,7 +13,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke};
 use egui_phosphor::regular as icon;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::SystemTime;
 
 pub struct AppInfo {
     /// Window + header title, e.g. "hema WLAN Analyzer".
@@ -38,11 +38,19 @@ pub struct Settings {
     pub theme: ThemeMode,
     /// Renderer that worked last time; tried first.
     pub renderer: Option<String>,
+    /// Sign out after this many idle minutes; 0 = never.
+    pub idle_minutes: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { schema_version: SCHEMA_VERSION, language: Lang::default(), theme: ThemeMode::default(), renderer: None }
+        Self {
+            schema_version: SCHEMA_VERSION,
+            language: Lang::default(),
+            theme: ThemeMode::default(),
+            renderer: None,
+            idle_minutes: auth::IDLE_DEFAULT_MINUTES,
+        }
     }
 }
 
@@ -140,6 +148,7 @@ struct LoginState {
     focus_set: bool,
     gate: Gate,
     unlocked: bool,
+    idle: Idle,
 }
 
 pub struct Shell {
@@ -153,7 +162,12 @@ impl Shell {
         let settings = load_settings(info);
         theme::install(ctx);
         theme::apply_theme(ctx, settings.theme);
-        Self { info, settings, login: LoginState::default() }
+        let mut login = LoginState::default();
+        if crate::handoff::redeem_from_args() {
+            log(info, "login: handoff from toolbox");
+            login.unlocked = true;
+        }
+        Self { info, settings, login }
     }
 
     pub fn lang(&self) -> Lang {
@@ -187,9 +201,20 @@ impl Shell {
         self.login = LoginState { gate: std::mem::take(&mut self.login.gate), ..Default::default() };
     }
 
+    /// Signs out after the configured idle time (postponed while a
+    /// background job runs). Called by `header` every frame.
+    fn idle_check(&mut self, ctx: &egui::Context) {
+        if self.login.unlocked && self.login.idle.check(ctx, self.settings.idle_minutes, crate::jobs::busy()) {
+            self.log("logout: idle timeout");
+            self.logout();
+            self.login.error = Some(self.s().idle_logged_out.into());
+        }
+    }
+
     /// Header bar. `extra` adds buttons left of the language picker (only
     /// shown when unlocked). Returns true when "sign out" was clicked.
     pub fn header(&mut self, ui: &mut egui::Ui, extra: impl FnOnce(&mut egui::Ui)) -> bool {
+        self.idle_check(ui.ctx());
         let s = self.s();
         let frame = egui::Frame::new().fill(theme::bar_fill(ui.visuals())).inner_margin(Margin::symmetric(14, 10));
         let mut logout = false;
@@ -214,6 +239,10 @@ impl Shell {
                     }
                     if let Some(lang) = picker::language_picker(ui, self.settings.language, s.language_tip) {
                         self.settings.language = lang;
+                        save_settings(self.info, &self.settings);
+                    }
+                    if let Some(m) = idle_picker(ui, self.settings.idle_minutes, s) {
+                        self.settings.idle_minutes = m;
                         save_settings(self.info, &self.settings);
                     }
                     if self.login.unlocked {
@@ -281,7 +310,7 @@ impl Shell {
         if !submit || self.login.password.is_empty() {
             return false;
         }
-        let result = self.login.gate.try_login(hash.as_deref(), &self.login.password, Instant::now());
+        let result = self.login.gate.try_login(hash.as_deref(), &self.login.password, SystemTime::now());
         self.login.password.clear();
         self.login.focus_set = false;
         self.log(&format!("login: {result:?}"));
@@ -289,6 +318,7 @@ impl Shell {
             Login::Ok => {
                 self.login.error = None;
                 self.login.unlocked = true;
+                self.login.idle.touch();
                 return true;
             }
             Login::Wrong => self.login.error = Some(s.wrong_password.into()),
@@ -297,6 +327,23 @@ impl Shell {
         }
         false
     }
+}
+
+/// Idle sign-out picker for app headers. Returns the new minutes (0 = never).
+pub fn idle_picker(ui: &mut egui::Ui, current: u32, s: &S) -> Option<u32> {
+    let label = |m: u32| if m == 0 { s.idle_never.to_string() } else { fmt(s.idle_minutes, &[("n", &m)]) };
+    let mut chosen = current;
+    egui::ComboBox::from_id_salt("idle_minutes")
+        .selected_text(format!("{}  {}", icon::TIMER, label(current)))
+        .width(90.0)
+        .show_ui(ui, |ui| {
+            for m in auth::IDLE_CHOICES {
+                ui.selectable_value(&mut chosen, m, label(m));
+            }
+        })
+        .response
+        .on_hover_text(s.idle_tip);
+    (chosen != current).then_some(chosen)
 }
 
 // ------------------------------------------------------------ confirmation

@@ -3,8 +3,17 @@
 //! a repaint every 100 ms; once it is done, the app is idle again (0% CPU).
 
 use eframe::egui;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
+
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// True while any background job of this process runs (postpones the
+/// inactivity sign-out).
+pub fn busy() -> bool {
+    RUNNING.load(Ordering::SeqCst) > 0
+}
 
 pub struct Job<T> {
     rx: Receiver<T>,
@@ -14,7 +23,16 @@ pub struct Job<T> {
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(work: impl FnOnce() -> T + Send + 'static) -> Self {
         let (tx, rx) = channel();
+        RUNNING.fetch_add(1, Ordering::SeqCst);
         std::thread::spawn(move || {
+            // Decrements even if `work` panics.
+            struct Done;
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    RUNNING.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _done = Done;
             let _ = tx.send(work());
         });
         Self { rx, started: Instant::now() }

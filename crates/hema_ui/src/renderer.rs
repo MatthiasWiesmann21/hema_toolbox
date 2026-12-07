@@ -50,7 +50,8 @@ pub fn run_parent(
     let mut failures = Vec::new();
     for name in order {
         log(&format!("launching renderer {name}"));
-        match std::process::Command::new(&exe).env(env_var, name).status() {
+        // Arguments (e.g. a login handoff) go to the child, which runs the GUI.
+        match std::process::Command::new(&exe).args(std::env::args_os().skip(1)).env(env_var, name).status() {
             Ok(s) if s.success() => {
                 remember(name);
                 std::process::exit(0);

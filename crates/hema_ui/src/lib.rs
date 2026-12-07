@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod cmd;
+pub mod handoff;
 pub mod jobs;
 pub mod lang;
 pub mod process;

@@ -19,7 +19,13 @@ pub fn launch_command(exe: &Path) -> Command {
 /// Starts a program detached; returns its process id. The caller may exit
 /// while the program keeps running.
 pub fn launch_detached(exe: &Path) -> Result<u32> {
+    launch_detached_with(exe, &[])
+}
+
+/// Like `launch_detached`, with arguments passed as argv (no shell).
+pub fn launch_detached_with(exe: &Path, args: &[&str]) -> Result<u32> {
     let child = launch_command(exe)
+        .args(args)
         .spawn()
         .with_context(|| format!("could not start {}", exe.display()))?;
     Ok(child.id())

@@ -34,6 +34,19 @@ version into the exe's version resource) — Rust exes have no version info by
 default, and the toolbox's update detection reads it. Copy `build.rs` +
 the `[build-dependencies] winresource` line from any existing tool crate.
 
+Login (all apps, `hema_ui::auth` + `hema_ui::handoff`):
+- Throttle state is persisted in `%APPDATA%\hema\auth_gate.json`, shared by
+  every app — restarts or switching tools don't reset it (deleting it does).
+- Toolbox -> tool single sign-on: the signed-in toolbox writes a one-time
+  ticket to `%LOCALAPPDATA%\hema\handoff\<32 hex>.json` (30 s, bound to the
+  exe stem) and starts the tool with `--hema-handoff <id>`. The renderer
+  parent forwards its args to the GUI child, which redeems (deletes first).
+  `Shell::new` does this automatically; the Script Center calls it itself.
+- Idle sign-out (`auth::Idle`, settings `idle_minutes`, default 15, 0 = off)
+  schedules a single `request_repaint_after` — idle CPU stays 0. It is
+  postponed while `hema_ui::jobs::busy()` (any Job running).
+- UI automation: SendKeys only reaches a text field after a click into it.
+
 Tool gotchas:
 - wifi_analyzer: netsh output is language-dependent AND cp850 — the parser in
   `netinfo.rs`/`wlan.rs` is label-agnostic, fixtures (de+en) frozen in `tests/`.
