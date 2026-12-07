@@ -103,6 +103,16 @@ pub const PRINTER_TOOLKIT: ToolSpec = ToolSpec {
     requires_admin: true,
 };
 
+pub const WINDOWS_UPDATE: ToolSpec = ToolSpec {
+    id: "hema_windows_update",
+    name: "hema Windows-Update",
+    exe_name: "hema_windows_update.exe",
+    companions: &[],
+    bundle_dir: "windows_update",
+    install_dir: Some("Hema Windows-Update"),
+    requires_admin: true,
+};
+
 pub const LOG_COLLECTOR: ToolSpec = ToolSpec {
     id: "hema_log_collector",
     name: "hema Log-Sammler",
@@ -115,7 +125,7 @@ pub const LOG_COLLECTOR: ToolSpec = ToolSpec {
 
 /// Supporter tools shown in the admin area. All are crates of this
 /// workspace, so dev builds sit next to the toolbox exe.
-pub const SUPPORTER_TOOLS: &[&ToolSpec] = &[&SCRIPT_CENTER, &WIFI_ANALYZER, &M365_TOOLKIT, &NETWORK_SYSTEM, &LOG_COLLECTOR, &PRINTER_TOOLKIT];
+pub const SUPPORTER_TOOLS: &[&ToolSpec] = &[&SCRIPT_CENTER, &WIFI_ANALYZER, &M365_TOOLKIT, &NETWORK_SYSTEM, &LOG_COLLECTOR, &PRINTER_TOOLKIT, &WINDOWS_UPDATE];
 
 /// Where a candidate exe was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

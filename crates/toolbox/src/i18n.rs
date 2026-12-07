@@ -149,6 +149,8 @@ pub struct Tr {
     pub pro_network_desc: &'static str,
     pub pro_printer: &'static str,
     pub pro_printer_desc: &'static str,
+    pub pro_wu: &'static str,
+    pub pro_wu_desc: &'static str,
     pub pro_logs: &'static str,
     pub pro_logs_desc: &'static str,
 }
@@ -277,6 +279,8 @@ pub const DE: Tr = Tr {
     pro_network_desc: "Netzwerkeinstellungen prüfen und anpassen.",
     pro_printer: "Drucker-Toolkit",
     pro_printer_desc: "Drucker, Warteschlangen und Spooler reparieren.",
+    pro_wu: "Windows-Update",
+    pro_wu_desc: "Windows Update reparieren und Komponenten zurücksetzen.",
     pro_logs: "Log-Sammler",
     pro_logs_desc: "System- und Anwendungsprotokolle für den Support sammeln.",
 };
@@ -405,6 +409,8 @@ pub const EN: Tr = Tr {
     pro_network_desc: "Check and adjust network settings.",
     pro_printer: "Printer toolkit",
     pro_printer_desc: "Fix printers, queues and the spooler.",
+    pro_wu: "Windows Update",
+    pro_wu_desc: "Repair Windows Update and reset components.",
     pro_logs: "Log collector",
     pro_logs_desc: "Collect system and application logs for support.",
 };
@@ -533,6 +539,8 @@ pub const FR: Tr = Tr {
     pro_network_desc: "Vérifier et ajuster les paramètres réseau.",
     pro_printer: "Boîte à outils imprimantes",
     pro_printer_desc: "Réparer imprimantes, files et spouleur.",
+    pro_wu: "Windows Update",
+    pro_wu_desc: "Réparer Windows Update et réinitialiser les composants.",
     pro_logs: "Collecteur de journaux",
     pro_logs_desc: "Collecter les journaux système et applicatifs pour le support.",
 };
@@ -661,6 +669,8 @@ pub const ES: Tr = Tr {
     pro_network_desc: "Comprobar y ajustar la configuración de red.",
     pro_printer: "Kit de impresoras",
     pro_printer_desc: "Reparar impresoras, colas y spooler.",
+    pro_wu: "Windows Update",
+    pro_wu_desc: "Reparar Windows Update y restablecer componentes.",
     pro_logs: "Recopilador de registros",
     pro_logs_desc: "Recopilar registros del sistema y aplicaciones para soporte.",
 };
@@ -789,6 +799,8 @@ pub const IT: Tr = Tr {
     pro_network_desc: "Verificare e modificare le impostazioni di rete.",
     pro_printer: "Toolkit stampanti",
     pro_printer_desc: "Riparare stampanti, code e spooler.",
+    pro_wu: "Windows Update",
+    pro_wu_desc: "Riparare Windows Update e reimpostare i componenti.",
     pro_logs: "Raccolta log",
     pro_logs_desc: "Raccogliere log di sistema e applicazioni per il supporto.",
 };

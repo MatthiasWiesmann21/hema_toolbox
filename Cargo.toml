@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hema_ui", "crates/toolbox", "crates/script_center", "crates/wifi_analyzer", "crates/log_collector", "crates/m365_toolkit", "crates/network_system", "crates/printer_toolkit"]
+members = ["crates/hema_ui", "crates/toolbox", "crates/script_center", "crates/wifi_analyzer", "crates/log_collector", "crates/m365_toolkit", "crates/network_system", "crates/printer_toolkit", "crates/windows_update"]
 
 [workspace.dependencies]
 anyhow = "1.0.104"

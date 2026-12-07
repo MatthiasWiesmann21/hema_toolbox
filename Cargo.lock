@@ -1597,6 +1597,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hema_windows_update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "egui-phosphor",
+ "hema_ui",
+ "tempfile",
+ "winresource",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

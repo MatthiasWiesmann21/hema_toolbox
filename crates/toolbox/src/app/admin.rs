@@ -37,13 +37,14 @@ struct ProTool {
     text: fn(&Tr) -> (&'static str, &'static str),
 }
 
-const PRO_TOOLS: [ProTool; 6] = [
+const PRO_TOOLS: [ProTool; 7] = [
     ProTool { spec: &crate::launcher::SCRIPT_CENTER, icon: icon::TERMINAL_WINDOW, text: |t| (t.pro_scripts, t.pro_scripts_desc) },
     ProTool { spec: &crate::launcher::WIFI_ANALYZER, icon: icon::WIFI_HIGH, text: |t| (t.pro_wifi, t.pro_wifi_desc) },
     ProTool { spec: &crate::launcher::M365_TOOLKIT, icon: icon::ENVELOPE_SIMPLE, text: |t| (t.pro_m365, t.pro_m365_desc) },
     ProTool { spec: &crate::launcher::NETWORK_SYSTEM, icon: icon::NETWORK, text: |t| (t.pro_network, t.pro_network_desc) },
     ProTool { spec: &crate::launcher::LOG_COLLECTOR, icon: icon::FILE_TEXT, text: |t| (t.pro_logs, t.pro_logs_desc) },
     ProTool { spec: &crate::launcher::PRINTER_TOOLKIT, icon: icon::PRINTER, text: |t| (t.pro_printer, t.pro_printer_desc) },
+    ProTool { spec: &crate::launcher::WINDOWS_UPDATE, icon: icon::ARROWS_CLOCKWISE, text: |t| (t.pro_wu, t.pro_wu_desc) },
 ];
 
 impl ToolboxApp {
