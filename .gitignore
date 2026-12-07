@@ -4,3 +4,4 @@
 /vendor
 __pycache__/
 *.pyc
+/installer/update.json
